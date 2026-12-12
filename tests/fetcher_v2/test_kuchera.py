@@ -10,15 +10,11 @@ pressure-level call): fixtures/om_kuchera_myoko_jackson.json.gz.
 
 import copy
 import json
-import os
-import subprocess
-import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 import pytest
 
-from conftest import REPO, load_fixture
-from _replay import InterceptProxy
+from conftest import load_fixture
 
 PLEV = ("temperature_850hPa", "temperature_700hPa", "temperature_600hPa", "temperature_500hPa")
 DAY = date(2026, 12, 1)
@@ -283,8 +279,9 @@ def test_recorded_past_days_keep_temps_gust_phase(built):
         assert [d["index"] for d in past] == [-3, -2, -1]
         for d in past:
             for b in ("base", "mid", "summit"):
-                for k in ("temp_max_c", "temp_min_c", "gust_max_kmh"):
+                for k in ("temp_max_c", "gust_max_kmh"):
                     assert d[b][k] is not None, (name, d["index"], b, k)
+                assert d[b]["temp_min_c"] is None          # no longer fetched
                 assert isinstance(d["derived"]["rain_risk"][b], bool)
                 assert isinstance(d["derived"]["mixed_risk"][b], bool)
             for k in ("slr_kuchera", "snow_kuchera_cm", "storm_profile", "post_gust_max_kmh"):
@@ -465,43 +462,7 @@ def test_files_without_the_new_fields_stay_valid(v, smoke):
     assert v.validate(smoke, expected_count=smoke["run"]["resort_count"]) == []
 
 
-def test_fetcher_subprocess_asks_plev_on_summit_only_and_writes_fields(rec, tmp_path):
-    """The unmodified fetcher, through the intercept proxy, replaying the recorded payloads.
-    The plev call must carry one point per resort (the summit) and the written file must hold
-    the past-day and Kuchera fields. Day indices follow the wall clock, so the forecast window
-    only lines up on the recording date; on other dates the run is skipped, not faked."""
-    name = "Jackson Hole"
-    lab = _labels(rec, name)
-    off = timedelta(seconds=lab["daily_base"]["utc_offset_seconds"])
-    local_today = (datetime.now(tz=_run_utc(rec).tzinfo) + off).date()
-    rec_today = (_run_utc(rec) + off).date()
-    if local_today != rec_today:
-        pytest.skip(f"recorded payloads are for {rec_today}, today is {local_today}")
-    pts = lambda k: [lab[f"{k}_{b}"] for b in ("base", "mid", "summit")]   # noqa: E731
-    rules = [
-        {"host": "open-meteo", "path": "temperature_850hPa", "mode": "replay", "om": [lab["plev_summit"]]},
-        {"host": "open-meteo", "path": "models=", "mode": "replay", "om": load_fixture("om_models_probe.json")},
-        {"host": "open-meteo", "path": "hourly=", "mode": "replay", "om": pts("hourly")},
-        {"host": "open-meteo", "path": "", "mode": "replay", "om": pts("daily")},
-    ]
-    cert_dir = tmp_path / "certs"
-    cert_dir.mkdir()
-    out = tmp_path / "out.json"
-    with InterceptProxy(rules, str(cert_dir)) as proxy:
-        env = proxy.env(dict(os.environ))
-        env.update({"FETCH_RUN_BUDGET_S": "90", "FETCH_OM_RESERVE_S": "60"})
-        p = subprocess.run([sys.executable, str(REPO / "scripts" / "fetch_data_v2.py"), "--only", name,
-                            "--out", str(out)], env=env, capture_output=True, text=True, timeout=180,
-                           cwd=str(REPO))
-        log = list(proxy.log)
-    plev = [e for e in log if "temperature_850hPa" in e["query"]]
-    assert len(plev) == 1, p.stderr[-2000:]
-    assert "elevation=3185&" in plev[0]["query"]          # one point: the summit
-    others = [e for e in log if "open-meteo" in e["host"] and "hourly=" in e["query"] and e not in plev]
-    assert others and all("850hPa" not in e["query"] for e in others)
-    assert p.returncode == 0, p.stderr[-3000:]
-    doc = json.loads(out.read_text())
-    by = {d["index"]: d for d in doc["resorts"][0]["days"]}
-    assert by[-1]["summit"]["temp_max_c"] is not None
-    assert isinstance(by[-1]["derived"]["rain_risk"]["mid"], bool)
-    assert by[0]["derived"]["slr_kuchera"]["summit"] == 15.1
+# The whole-run check that stood here replayed the separate pressure-level request, which the
+# fetcher no longer makes (the top-point hourly request carries those variables since 12 Dec
+# 2026). Its successor, with answers recorded in the new shape, is
+# test_request_trim.py::test_fetcher_run_replaying_the_recorded_answers.

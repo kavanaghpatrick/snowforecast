@@ -9,18 +9,20 @@ localhost and the network is never used.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from _local_proxy import LocalProxy
-from conftest import D, DASH_DIR, DATA_FILE, FIXTURES, ROOT
+from conftest import D, DASH_DIR, DATA_FILE, FIXTURES, ROOT, R
 
 HERE = Path(__file__).resolve().parent
 RUNNER = HERE / "_apptest_runner.py"
@@ -85,6 +87,115 @@ def test_real_file_every_page_renders(tmp_path, refuse_proxy):
         if "view" not in res["params"]:
             assert res["has_verdict"], res
     assert refuse_proxy.connects >= 1, "the app should have tried GitHub first"
+
+
+# ----------------------------------------------------------------------------
+# The file's age in the top bar (shown once a run was missed), and the licence
+# ----------------------------------------------------------------------------
+
+_AGE_CASES = [{"params": {"resort": "alta"}, "text": True}, {"params": {"view": "all"}, "text": True},
+              {"params": {"view": "powder"}, "text": True}]
+
+
+def _aged_tree(tmp_path, hours):
+    """The real file, byte for byte, except `updated` is `hours` ago."""
+    raw = DATA_FILE.read_text(encoding="utf-8")
+    was = json.loads(raw)["updated"]
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=hours, minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert raw.count(f'"updated": "{was}"') == 1 or raw.count(f'"updated":"{was}"') == 1
+    raw = raw.replace(f'"updated": "{was}"', f'"updated": "{stamp}"').replace(
+        f'"updated":"{was}"', f'"updated":"{stamp}"')
+    assert json.loads(raw)["updated"] == stamp
+    return _tree(tmp_path, raw=raw)
+
+
+def test_top_bar_shows_age_ten_hours_after_the_run(tmp_path, refuse_proxy):
+    for res in run_app(_aged_tree(tmp_path, 10), _AGE_CASES, refuse_proxy):
+        assert res["exceptions"] == [] and not res["error_screen"], res
+        assert res["text"].count("10 h old") == 1, res["params"]
+        assert "hours ago" not in res["text"], res["params"]
+        assert "Warning: forecast is" not in res["text"], res["params"]
+
+
+def test_top_bar_has_no_age_five_hours_after_the_run(tmp_path, refuse_proxy):
+    for res in run_app(_aged_tree(tmp_path, 5), _AGE_CASES, refuse_proxy):
+        assert res["exceptions"] == [] and not res["error_screen"], res
+        assert "h old" not in res["text"], res["params"]
+        assert "Updated 5 hours ago" in res["text"], res["params"]
+
+
+def test_age_appears_at_nine_hours_not_before(tmp_path, refuse_proxy):
+    """The threshold itself: half an hour under it there is no age note, half an hour over
+    it there is one, on every page."""
+    assert R.STALE_AGE_H == 9
+    for hours, shown in ((8.5, 0), (9.5, 1)):
+        sub = tmp_path / str(hours)
+        sub.mkdir()
+        for res in run_app(_aged_tree(sub, hours), _AGE_CASES, refuse_proxy):
+            assert res["exceptions"] == [] and not res["error_screen"], res
+            assert res["text"].count("h old") == shown, (hours, res["params"])
+            assert ("hours ago" in res["text"]) == (not shown), (hours, res["params"])
+
+
+def test_forty_hours_keeps_the_warning_and_shows_the_age(tmp_path, refuse_proxy):
+    res = run_app(_aged_tree(tmp_path, 40), _AGE_CASES, refuse_proxy)
+    for r in res:
+        assert r["exceptions"] == [] and not r["error_screen"], r
+        assert r["text"].count("40 h old") == 1, r["params"]
+    assert "Warning: forecast is 40 hours old." in res[0]["text"]
+
+
+def test_open_meteo_licence_is_listed(tmp_path, refuse_proxy):
+    """Open-Meteo is the first source in the file, so its licence leads the line."""
+    assert json.loads(DATA_FILE.read_text(encoding="utf-8"))["sources"]["list"][0]["id"] == "open-meteo"
+    [res] = run_app(_aged_tree(tmp_path, 1), [{"params": {"resort": "alta"}, "text": True}], refuse_proxy)
+    assert res["exceptions"] == [], res
+    assert "Forecast: Open-Meteo ." in res["text"], res["text"][-600:]
+    assert "Licences: CC BY 4.0;" in res["text"], res["text"][-600:]
+
+
+# ----------------------------------------------------------------------------
+# Files in the trimmed shape (free-tier requests): fields no longer fetched are null
+# ----------------------------------------------------------------------------
+
+# Day-point, derived, flag and headline fields the fetcher writes null since 12 Dec 2026.
+_NULL_DAY_FIELDS = ("precip_hours", "precip_prob_pct", "temp_min_c", "wind_max_kmh", "wind_dir_deg", "uv_max")
+
+
+@pytest.mark.parametrize("name", ["trimmed_live5.json.gz", "trimmed_alta_asessippi.json.gz"])
+def test_every_page_renders_a_file_in_the_trimmed_shape(tmp_path, refuse_proxy, name):
+    """Two files the trimmed fetcher wrote on 12 Dec 2026, unedited: a live run of five
+    resorts in five regions, and a run over recorded real answers for Alta and the
+    one-point hill Asessippi. Every page renders them with no exception, no error screen
+    and no None or nan in the text, so no page reads a field that is now null. The checks
+    are about structure, never a date word, so they hold whenever the suite runs."""
+    raw = gzip.decompress((FIXTURES / name).read_bytes()).decode("utf-8")
+    doc = json.loads(raw)
+    resorts = doc["resorts"]
+    assert doc["run"]["open_meteo"]["planned_weighted_calls"] in (40.0, 13.357)
+    for r in resorts:                                         # it really is the new shape
+        assert r["now"]["base"] is None and r["now"]["summit"] is None
+        assert r["temp_c"] is None and r["summit_temp_c"] is None
+        assert r["flags"]["storm_incoming"] is None and r["flags"]["storm_reasons"] is None
+        assert r["next_72h"]["precip_prob_max_pct"] is None
+        for d in r["days"]:
+            assert d["derived"]["wind_chill_min_c"] is None
+            for band in ("base", "mid", "summit"):
+                if d[band] is not None:
+                    assert all(d[band][k] is None for k in _NULL_DAY_FIELDS), (r["id"], d["index"], band)
+    ids = [r["id"] for r in resorts]
+    cases = ([{"params": {"resort": i}} for i in ids]
+             + [{"params": {"resort": ids[0], "units": "in"}}, {"params": {"view": "all"}},
+                {"params": {"view": "all", "sort": "best", "dir": "asc", "units": "in"}},
+                {"params": {"view": "powder"}}, {"params": {}}])
+    res = run_app(_tree(tmp_path, raw=raw), cases, refuse_proxy)
+    assert len(res) == len(ids) + 5
+    for x in res:
+        assert x["exceptions"] == [], x
+        assert not x["error_screen"] and x["leak"] is None, x
+        assert x["md_len"] > 2000, x
+        if "view" not in x["params"]:
+            assert x["has_verdict"], x["params"]
 
 
 # ----------------------------------------------------------------------------

@@ -6,7 +6,9 @@ network code runs against recorded payloads.
 
     python3 _provider_driver.py FUNC "Resort A,Resort B" RUN_UTC OUT.json
 
-FUNC is a station batch (snotel_batch, meteocat_batch, ...) or "openmeteo_<kind>".
+FUNC is a station batch (snotel_batch, meteocat_batch, ...) or "openmeteo_<kind>": one of
+the fetcher's forecast request kinds (OM_FORECAST_CALLS: daily_base, hourly_core, ...) at
+the points its own run asks for that kind, or models, grouped as in the run.
 """
 
 import importlib.util
@@ -38,7 +40,11 @@ def main():
     if func.startswith("openmeteo_"):
         kind = func.split("_", 1)[1]
         failed = []
-        res = f.openmeteo_fetch(kind, resorts, failed, f._om_points)
+        if kind == "models":
+            res = f.openmeteo_fetch(kind, resorts, failed, f._om_top_point,
+                                    models_fn=f.models_for_key, group_fn=f.model_group)
+        else:
+            res = f.openmeteo_fetch(kind, resorts, failed, dict(f.OM_FORECAST_CALLS)[kind])
         result = {"om": res, "failed_chunks": failed,
                   "om_counter": {"requests": f.OM_COUNTER.requests, "retries": f.OM_COUNTER.retries}}
     elif func in ("onthesnow_all", "tenki_all"):
@@ -48,7 +54,8 @@ def main():
     result.update({
         "warnings": warnings, "status": status,
         "resorts": [{"name": r["name"], "notes": r["notes"], "stations": r.get("stations", []),
-                     "base_m": r["base_m"], "summit_m": r["summit_m"], "lat": r["lat"], "lon": r["lon"]}
+                     "base_m": r["base_m"], "summit_m": r["summit_m"], "lat": r["lat"], "lon": r["lon"],
+                     "ots_report": r.get("ots_report"), "ots_observed": r.get("ots_observed")}
                     for r in resorts],
     })
     Path(out).write_text(json.dumps(result, ensure_ascii=False, default=str))

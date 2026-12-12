@@ -1,0 +1,340 @@
+{
+"type": "FeatureCollection",
+"features": [
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.3",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-121.491828,
+53.05733804
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 3,
+"LOCATION_ID": "1A03P",
+"LOCATION_NAME": "Barkerville",
+"ELEVATION": 1470,
+"STATUS": "Active",
+"LATITUDE": 53.057338,
+"LONGITUDE": -121.491828,
+"OPERATOR": "BC ENV",
+"CAMERA_URL": null,
+"OBJECTID": 121089,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.16",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-121.25604,
+51.90453004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 16,
+"LOCATION_ID": "1C17P",
+"LOCATION_NAME": "Mount Timothy",
+"ELEVATION": 1630,
+"STATUS": "Active",
+"LATITUDE": 51.90453,
+"LONGITUDE": -121.25604,
+"OPERATOR": "BC ENV",
+"CAMERA_URL": null,
+"OBJECTID": 121102,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.41",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-122.0696495,
+49.3167044
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 41,
+"LOCATION_ID": "1D16P",
+"LOCATION_NAME": "Dickson Lake",
+"ELEVATION": 1155,
+"STATUS": "Active",
+"LATITUDE": 49.316704,
+"LONGITUDE": -122.06965,
+"OPERATOR": "BC Hydro",
+"CAMERA_URL": null,
+"OBJECTID": 121127,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.52",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-120.0946,
+51.62890004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 52,
+"LOCATION_ID": "1E15P",
+"LOCATION_NAME": "Clearwater Hub",
+"ELEVATION": 440,
+"STATUS": "Active",
+"LATITUDE": 51.6289,
+"LONGITUDE": -120.0946,
+"OPERATOR": "BC Wildfire",
+"CAMERA_URL": null,
+"OBJECTID": 121138,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.75",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-114.975,
+49.44722204
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 75,
+"LOCATION_ID": "2C09Q",
+"LOCATION_NAME": "Morrissey Ridge",
+"ELEVATION": 1860,
+"STATUS": "Active",
+"LATITUDE": 49.447222,
+"LONGITUDE": -114.975,
+"OPERATOR": "BC Hydro",
+"CAMERA_URL": null,
+"OBJECTID": 121161,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.79",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-115.0726111,
+49.48825004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 79,
+"LOCATION_ID": "2C21P",
+"LOCATION_NAME": "Fernie",
+"ELEVATION": 988,
+"STATUS": "Active",
+"LATITUDE": 49.48825,
+"LONGITUDE": -115.072611,
+"OPERATOR": "BC Hydro",
+"CAMERA_URL": null,
+"OBJECTID": 121165,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.93",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-118.9497,
+49.94467004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 93,
+"LOCATION_ID": "2F05P",
+"LOCATION_NAME": "Mission Creek",
+"ELEVATION": 1780,
+"STATUS": "Active",
+"LATITUDE": 49.94467,
+"LONGITUDE": -118.9497,
+"OPERATOR": "BC ENV",
+"CAMERA_URL": null,
+"OBJECTID": 121179,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.96",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-119.06211,
+50.37136004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 96,
+"LOCATION_ID": "2F10P",
+"LOCATION_NAME": "Silver Star Mountain",
+"ELEVATION": 1840,
+"STATUS": "Active",
+"LATITUDE": 50.37136,
+"LONGITUDE": -119.06211,
+"OPERATOR": "BC ENV",
+"CAMERA_URL": null,
+"OBJECTID": 121182,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.100",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-120.7725,
+49.09414004
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 100,
+"LOCATION_ID": "2G03P",
+"LOCATION_NAME": "Blackwall Peak",
+"ELEVATION": 1940,
+"STATUS": "Active",
+"LATITUDE": 49.09414,
+"LONGITUDE": -120.7725,
+"OPERATOR": "BC ENV",
+"CAMERA_URL": null,
+"OBJECTID": 121282,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.102",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-123.031944,
+49.45444404
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 102,
+"LOCATION_ID": "3A09P",
+"LOCATION_NAME": "Palisade Lake",
+"ELEVATION": 900,
+"STATUS": "Active",
+"LATITUDE": 49.454444,
+"LONGITUDE": -123.031944,
+"OPERATOR": "Metro Vancouver",
+"CAMERA_URL": null,
+"OBJECTID": 121284,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.105",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-123.102889,
+50.13705604
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 105,
+"LOCATION_ID": "3A20P",
+"LOCATION_NAME": "Callaghan Creek",
+"ELEVATION": 1017,
+"STATUS": "Active",
+"LATITUDE": 50.137056,
+"LONGITUDE": -123.102889,
+"OPERATOR": "BC Hydro",
+"CAMERA_URL": null,
+"OBJECTID": 121287,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.111",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-123.191509,
+49.40431604
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 111,
+"LOCATION_ID": "3A30P",
+"LOCATION_NAME": "Mount Strachan",
+"ELEVATION": 1215,
+"STATUS": null,
+"LATITUDE": 49.404316,
+"LONGITUDE": -123.191509,
+"OPERATOR": "MetroVan",
+"CAMERA_URL": null,
+"OBJECTID": 121293,
+"SE_ANNO_CAD_DATA": null
+}
+},
+{
+"type": "Feature",
+"id": "WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP.129",
+"geometry": {
+"type": "Point",
+"coordinates": [
+-122.6373333,
+55.35300003
+]
+},
+"geometry_name": "SHAPE",
+"properties": {
+"SNOW_ASWS_STN_ID": 129,
+"LOCATION_ID": "4A02P",
+"LOCATION_NAME": "Pine Pass",
+"ELEVATION": 1400,
+"STATUS": "Active",
+"LATITUDE": 55.353,
+"LONGITUDE": -122.637333,
+"OPERATOR": "BC Hydro",
+"CAMERA_URL": "https://pvs.nupointsystems.com/latest.php?pass=%F3%CB%8A4%F4sq%AD%F4%0F%894%F0%0Bq%AD%F2uq%2C%F7u%094%00%00",
+"OBJECTID": 121311,
+"SE_ANNO_CAD_DATA": null
+}
+}
+],
+"totalFeatures": 13,
+"numberMatched": 13,
+"numberReturned": 13,
+"timeStamp": "2026-12-11T18:45:11.161Z",
+"crs": {
+"type": "name",
+"properties": {
+"name": "urn:ogc:def:crs:EPSG::4326"
+}
+}
+}

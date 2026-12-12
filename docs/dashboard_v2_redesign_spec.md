@@ -690,7 +690,7 @@ Importable `validate(obj) -> list[str]` (empty list means valid) and a CLI: `pyt
 name: Refresh Dashboard V2 Data
 on:
   schedule:
-    - cron: '0 0,6,12,18 * * *'
+    - cron: '17 */2 * * *'   # since 12 Dec 2026: triggered every two hours, runs when the file is over 5.5 hours old; .github/workflows/refresh_v2.yml is the source of truth
   workflow_dispatch:
 concurrency:
   group: refresh-v2
@@ -764,7 +764,7 @@ Links in our HTML are `<a href="?resort=alta&scope=nearby&sort=next3&units=cm" t
 
 ### 3.3 Freshness
 
-`age_h = now_utc - updated`. The update line reads "Updated 06:14 MST, Thursday 27 November" in the selected resort's `timezone`, plus "(13:14 UTC)". When `age_h > 13`, add the sentence "This forecast is N hours old; updates normally run every six hours." When `age_h > 36`, the hero sentence is replaced by "This forecast is N days old, so treat it as out of date." and the hero numeral is still shown. The line appears under the hero (screen 1) and in the close (screen 8).
+`age_h = now_utc - updated`. The update line reads "Updated 06:14 MST, Thursday 27 November" in the selected resort's `timezone`, plus "(13:14 UTC)". When `age_h > 13`, add the sentence "This forecast is N hours old; updates normally run every six hours." (Since 12 Dec 2026 the threshold is 9 hours, `STALE_AGE_H` in `dashboard_v2/render.py`, and the age is shown in the top bar of every page.) When `age_h > 36`, the hero sentence is replaced by "This forecast is N days old, so treat it as out of date." and the hero numeral is still shown. The line appears under the hero (screen 1) and in the close (screen 8).
 
 ### 3.4 Screens
 

@@ -2,11 +2,28 @@ name: Refresh Dashboard V2 Data
 
 on:
   schedule:
-    # 4x daily. Minute 17, not 00: on-the-hour crons are so contended on
-    # GitHub's shared runners that half our runs were delayed by hours or
-    # silently skipped (Nov 27-28: scheduled 00/06/12/18, fired 01:14, 05:08).
-    - cron: '17 0,6,12,18 * * *'
+    # Every two hours, so GitHub has twelve chances a day to start a run (it starts
+    # scheduled runs late and drops some). The fetcher itself decides whether a run is due:
+    # with FETCH_MIN_AGE_H set it ends at once, exit code 4, while the file is younger than
+    # that, and it also ends with 4 when Open-Meteo reports too little of the free
+    # allowance left for a whole run. One run of the 308-resort roster costs about 1,725 of
+    # Open-Meteo's weighted calls and the free tier allows 10,000 a day. With a 5.5-hour
+    # gap there are four runs on a normal day and never more than five successful runs in
+    # one UTC day (8,620), so the day's allowance holds; six would not fit. A run that fails
+    # does not move the file's time, so it does not count towards the gap: the step "Hold
+    # back after a recent failed run" keeps the next automatic start an hour away from it,
+    # which protects the 5,000 an hour (a run and its retry are 3,448). A plain manual run
+    # skips both checks.
+    # Minute 17, not 00: on-the-hour crons are so contended on GitHub's shared runners that
+    # half our runs were delayed by hours or silently skipped (Nov 27-28: scheduled
+    # 00/06/12/18, fired 01:14, 05:08).
+    - cron: '17 */2 * * *'
   workflow_dispatch:
+    inputs:
+      guard:
+        description: "Skip when the data file is under 5.5 hours old (the monitor starts runs this way). Leave off to force a run."
+        type: boolean
+        default: false
 
 concurrency:
   group: refresh-v2
@@ -15,10 +32,13 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Two fetch attempts of 22 minutes each (RUN_BUDGET_S in the fetcher) and the minute
+    # between them are 45; the rest is for setup, the commit and the health step.
+    timeout-minutes: 50
     permissions:
       contents: write
       issues: write
+      actions: read    # to see whether the last refresh run failed
 
     steps:
       - uses: actions/checkout@v4
@@ -27,22 +47,85 @@ jobs:
         with:
           python-version: '3.11'
 
+      # A failed run leaves the old file in place, so the gap check alone would let the next
+      # trigger (the monitor's, or a late cron) start a full run minutes later: a failed run
+      # with its retry (3,448 weighted calls) and one more start (1,724) pass Open-Meteo's
+      # 5,000 an hour, and the start check cannot see that (Open-Meteo reports its minute
+      # window while the hour still has more than about 600 left). So scheduled and guarded
+      # runs do not start within 60 minutes of the end of a failed, cancelled or timed-out
+      # run. If GitHub cannot be asked, the run carries on.
+      - name: Hold back after a recent failed run
+        if: github.event_name == 'schedule' || inputs.guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --workflow refresh_v2.yml --limit 20 --json databaseId,status,conclusion,updatedAt > "$RUNNER_TEMP/runs.json" || echo "::warning::Could not list earlier refresh runs; carrying on"
+          WHY=$(python3 - "$RUNNER_TEMP/runs.json" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 60 <<'EOF'
+          import json, sys
+          from datetime import datetime
+          path, own_id, now, hold_min = sys.argv[1:5]
+          now = datetime.fromisoformat(now.replace("Z", "+00:00"))
+          try:
+              with open(path) as fh:
+                  runs = json.load(fh)
+          except (OSError, ValueError):
+              runs = []
+          for r in runs if isinstance(runs, list) else []:
+              try:
+                  if str(r["databaseId"]) == own_id or r["conclusion"] not in ("failure", "cancelled", "timed_out"):
+                      continue
+                  ago = (now - datetime.fromisoformat(r["updatedAt"].replace("Z", "+00:00"))).total_seconds() / 60
+              except (KeyError, TypeError, ValueError, AttributeError):
+                  continue
+              if 0 <= ago < float(hold_min):
+                  print(f"run {r['databaseId']} ended {ago:.0f} minutes ago ({r['conclusion']})")
+                  break
+          EOF
+          )
+          if [ -n "$WHY" ]; then
+            echo "::notice::Run not started: an earlier refresh $WHY, and its Open-Meteo calls still count against this hour. Nothing fetched, nothing committed."
+            echo "NOT_STARTED=1" >> "$GITHUB_ENV"
+          fi
+
       # No pip install: the fetcher is stdlib only.
       # Two attempts: one clean retry covers transient API refusals and
       # network blips. Exit 2 (validation failed) leaves the old file in
       # place; a second attempt is still worth it (fresh API responses).
+      # Exit 3 is the exception: Open-Meteo's daily or hourly request limit is
+      # used up, so a second attempt in the same hour would meet the same refusal.
+      # Exit 4 means the run did not start (the file is still fresh, or Open-Meteo reports
+      # too little allowance left): a clean skip, with no retry, no commit and no health step.
       - name: Fetch forecast data
+        if: env.NOT_STARTED != '1'
         # AEMET (Spain) runs only when this optional repo secret exists; empty means skipped.
+        # FETCH_MIN_AGE_H is the gap check: set for scheduled runs and for manual runs
+        # started with guard on, empty (no check) for a plain manual run.
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
+          FETCH_MIN_AGE_H: ${{ (github.event_name == 'schedule' || inputs.guard) && '5.5' || '' }}
         run: |
-          if ! python scripts/fetch_data_v2.py; then
+          CODE=0
+          python scripts/fetch_data_v2.py || CODE=$?
+          if [ "$CODE" -eq 4 ]; then
+            echo "::notice::Run not started: the data file is still fresh or Open-Meteo's free allowance is too low for a whole run. Nothing fetched, nothing committed."
+            echo "NOT_STARTED=1" >> "$GITHUB_ENV"
+          elif [ "$CODE" -eq 3 ]; then
+            echo "::error::Open-Meteo's request limit is used up; not retrying"
+            exit 1
+          elif [ "$CODE" -ne 0 ]; then
             echo "::warning::First fetch attempt failed; retrying once after 60s"
             sleep 60
-            python scripts/fetch_data_v2.py
+            CODE=0
+            python scripts/fetch_data_v2.py || CODE=$?
+            if [ "$CODE" -eq 4 ]; then
+              echo "::error::First fetch attempt failed and Open-Meteo's free allowance is too low for a second one"
+              exit 1
+            fi
+            exit "$CODE"
           fi
 
       - name: Commit and push if changed
+        if: env.NOT_STARTED != '1'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -68,6 +151,7 @@ jobs:
       # should always mean "no fresh data went out". Warnings land in the step
       # summary and the alert issue instead.
       - name: Source health
+        if: env.NOT_STARTED != '1'
         run: |
           set +e
           OUT=$(python scripts/validate_forecasts_v2.py data/forecasts_v2.json --health 2>&1)

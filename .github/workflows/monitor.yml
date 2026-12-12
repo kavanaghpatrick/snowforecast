@@ -2,14 +2,18 @@ name: Pipeline Monitor
 
 # Watches the two things that matter from the outside:
 #   1. data freshness - the "updated" stamp in data/forecasts_v2.json on main
-#      must be under 8 hours old (refreshes run every 6)
+#      must be under 13 hours old (a refresh is due every 5.5 hours and can start up to
+#      two hours late, so 13 hours means two were missed). Over 6 hours old, the monitor
+#      also starts a refresh itself.
 #   2. the live site answers - snowforecast.streamlit.app/healthz returns 200
 # A problem opens or updates the "Data pipeline alert" issue; a fully healthy
 # check closes it, so the issue's open/closed state IS the pipeline status.
 
 on:
   schedule:
-    - cron: '43 */2 * * *'   # every 2 hours, off the contended minute 0
+    # Every 2 hours, on the odd hours: the refresh is triggered at minute 17 of the even
+    # hours, so a run started from here falls between two of those, not on top of one.
+    - cron: '43 1-23/2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -23,6 +27,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: write   # to start refresh_v2.yml when the data is overdue
 
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +45,14 @@ jobs:
           EOF
           )
           echo "Data age: ${AGE_H}h (updated $UPDATED)"
-          if python3 -c "import sys; sys.exit(0 if float('$AGE_H') > 8 else 1)"; then
-            PROBLEMS="- Forecast data is ${AGE_H}h old (updated $UPDATED); refreshes run every 6h, so at least one run was missed or failed."
+          # Over 6 hours: a refresh is overdue (one is due every 5.5 hours), so start one below.
+          if python3 -c "import sys; sys.exit(0 if float('$AGE_H') > 6 else 1)"; then
+            echo "overdue=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Over 13 hours: the refreshes due at 5.5 and at 11 hours, and the starts made here
+          # since, all failed to deliver, so raise the alert.
+          if python3 -c "import sys; sys.exit(0 if float('$AGE_H') > 13 else 1)"; then
+            PROBLEMS="- Forecast data is ${AGE_H}h old (updated $UPDATED); a refresh is due every 5.5h, so at least two runs were missed or failed."
           fi
           CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://snowforecast.streamlit.app/healthz || echo 000)
           echo "Live site healthz: $CODE"
@@ -55,6 +66,17 @@ jobs:
           else
             echo "healthy=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # GitHub drops scheduled runs; this gives the refresh one more chance to start. guard=true
+      # keeps the refresh's own checks on: a refresh that has just finished is not repeated, and
+      # one that has just failed is not followed by another inside the same hour.
+      # continue-on-error: if the start itself fails, the alert steps below must still run.
+      - name: Start a refresh when the data is overdue
+        if: steps.checks.outputs.overdue == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run refresh_v2.yml -f guard=true
 
       - name: Raise or update the alert issue
         if: steps.checks.outputs.healthy == 'false'

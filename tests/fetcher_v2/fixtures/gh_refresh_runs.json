@@ -1,0 +1,47 @@
+{
+ "recorded": "gh run list --workflow refresh_v2.yml --limit 60 --json databaseId,createdAt,updatedAt,status,conclusion,event, 12 Dec 2026; rows 20-26 of the answer, the four fields the workflow asks for",
+ "runs": [
+  {
+   "databaseId": 46183938358,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-28T20:01:21Z"
+  },
+  {
+   "databaseId": 46150035420,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-28T13:34:11Z"
+  },
+  {
+   "databaseId": 46143351321,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-28T12:12:43Z"
+  },
+  {
+   "databaseId": 46110738326,
+   "status": "completed",
+   "conclusion": "failure",
+   "updatedAt": "2026-11-28T05:10:59Z"
+  },
+  {
+   "databaseId": 46048426253,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-27T18:21:20Z"
+  },
+  {
+   "databaseId": 46027960399,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-27T15:50:37Z"
+  },
+  {
+   "databaseId": 45921449022,
+   "status": "completed",
+   "conclusion": "success",
+   "updatedAt": "2026-11-27T01:19:32Z"
+  }
+ ]
+}

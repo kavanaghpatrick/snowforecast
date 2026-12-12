@@ -35,7 +35,7 @@ _TABLE = _load()
 def likely_range(country, value_cm):
     """(low_cm, high_cm) for a 3-day forecast of value_cm in this country, or None.
 
-    None when the country was never backtested (Switzerland, Austria, Japan),
+    None when the country was never backtested (Switzerland, Austria, Japan, Canada),
     when the forecast is under the table's floor (5 cm, where a quarter of real
     3-day blocks measured nothing), or when the table is missing. Never borrows
     another country's misses.

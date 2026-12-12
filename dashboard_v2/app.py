@@ -39,6 +39,7 @@ import powder as P  # noqa: E402
 import render as R  # noqa: E402
 from data import (  # noqa: E402
     COUNTRY_ORDER,
+    REGION_SCOPED_COUNTRIES,
     SORTS,
     UNITS,
     default_resort,
@@ -67,7 +68,7 @@ def _on_pick():
 
 
 def main():
-    data, origin, err = load()
+    data, origin, err, gh_note = load()
     debug = st.query_params.get("debug") == "1"
 
     if err is not None:
@@ -101,7 +102,7 @@ def main():
         _html(A.powder_art(empty=powder_empty))
         _html(A.powder_companion(page_html, updated))
         ctx = R.Ctx(resort_id, "nearby", "next3", units, debug)
-        _html(R.footer(data, ctx))
+        _html(R.footer(data, ctx, origin, gh_note))
         if st.button("Refresh forecast"):
             load.clear()
             st.rerun()
@@ -122,7 +123,7 @@ def main():
                     powder_hot=hot))
         _html(E.page(resorts, sort, direction, units, resort_id, debug, rng=rng))
         ctx = R.Ctx(resort_id, "nearby", "next3", units, debug)
-        _html(R.footer(data, ctx))
+        _html(R.footer(data, ctx, origin, gh_note))
         if st.button("Refresh forecast"):
             load.clear()
             st.rerun()
@@ -148,9 +149,12 @@ def main():
         _html(verdict_art)
 
     # Level 1: picker
+    # By country, then A-Z. Canada's 211 are grouped by province first, as
+    # its comparison scope is; typing in the box searches name and province.
     def order(r):
         c = r.get("country")
-        return (COUNTRY_ORDER.index(c) if c in COUNTRY_ORDER else 99, name_key(r.get("name")))
+        region = name_key(r.get("region")) if c in REGION_SCOPED_COUNTRIES else ""
+        return (COUNTRY_ORDER.index(c) if c in COUNTRY_ORDER else 99, region, name_key(r.get("name")))
 
     ids = [r["id"] for r in sorted(resorts, key=order)]
     st.session_state["picker"] = resort_id
@@ -185,7 +189,7 @@ def main():
     footer_art = A.footer_art(art_state, resort_id, resort)
     if footer_art:
         _html(footer_art)
-    _html(R.footer(data, ctx))
+    _html(R.footer(data, ctx, origin, gh_note))
     if st.button("Refresh forecast"):
         load.clear()
         st.rerun()

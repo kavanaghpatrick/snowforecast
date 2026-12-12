@@ -14,6 +14,12 @@ field(s) a dashboard audit finding names; the change is listed in the file's
 Snapshot files (snapshot_*.json) freeze real records whose behaviour the
 invariant tests depend on, so a later fetcher run cannot make a test vacuous.
 
+canada_sample.json.gz is not built here. It is a recorded run of
+scripts/fetch_data_v2.py (--only, 33 resorts, 2026-12-11) cut to 18 resort
+records with nothing in them changed: 2 USA, 7 Canadian resorts with three
+forecast points and 9 Canadian small hills with one (single_point), in 6
+provinces. tests/dashboard_v2/test_dv2_canada.py reads it.
+
     python3 tests/dashboard_v2/fixtures/make_fixtures.py
 """
 

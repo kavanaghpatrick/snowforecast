@@ -47,8 +47,11 @@ from data import (
     rain_threat_72h,
     recent_fallen,
     recounted,
+    scope_label,
     seg_recounted,
     seg_snow,
+    single_point,
+    watch_band,
     week_total,
 )
 from skill import ROUGH_FROM_INDEX, likely_range
@@ -256,10 +259,15 @@ def age_hours(updated):
     return (datetime.now(timezone.utc) - updated).total_seconds() / 3600
 
 
+# The file is rebuilt about every six hours. Past this age a run was missed,
+# and the top bar says how old the numbers are.
+STALE_AGE_H = 9
+
+
 def freshness_html(updated, resort):
     parts = [escape(update_line(updated, resort))]
     age = age_hours(updated)
-    if age is not None and age > 13:
+    if age is not None and age > STALE_AGE_H:
         # Past 36 hours the hero sentence carries the "out of date" warning (spec 3.3);
         # this line keeps the plain age so the two never repeat each other.
         parts.append(f"{_round(age)}{THIN}h old")
@@ -465,7 +473,8 @@ def best_ski_day(resort):
 def _spoil_reasons(resort):
     """Why snow days 0..6 lost their ski score: a set of "wind" and "rain"."""
     out = set()
-    key = "mid" if resort.get("mid_elevation_m") is not None else "summit"
+    key = watch_band(resort)
+    top = "base" if single_point(resort) else "summit"
     for i in range(7):
         d = day_by_index(resort, i)
         dv = g(d, "derived") or {}
@@ -480,13 +489,15 @@ def _spoil_reasons(resort):
             out.add("wind")
         rr = dv.get("rain_risk") or {}
         prr = g(prev, "derived", "rain_risk") or {}
-        if rr.get(key) is True or rr.get("summit") is True or prr.get(key) is True:
+        if rr.get(key) is True or rr.get(top) is True or prr.get(key) is True:
             out.add("rain")
     return out
 
 
 def _snow_spoiled(resort):
     """True when a day 0..6 with new snow lost its ski score to wind or rain."""
+    key = "base" if single_point(resort) else "mid"
+    top = "base" if single_point(resort) else "summit"
     for i in range(7):
         d = day_by_index(resort, i)
         dv = g(d, "derived") or {}
@@ -494,8 +505,8 @@ def _snow_spoiled(resort):
             continue
         rr = dv.get("rain_risk") or {}
         prev_rr = g(day_by_index(resort, i - 1), "derived", "rain_risk") or {}
-        if dv.get("ski_score_cm") is None and (dv.get("wind_hold") is True or rr.get("mid") is True
-                                               or rr.get("summit") is True or prev_rr.get("mid") is True):
+        if dv.get("ski_score_cm") is None and (dv.get("wind_hold") is True or rr.get(key) is True
+                                               or rr.get(top) is True or prev_rr.get(key) is True):
             return True
     return False
 
@@ -693,6 +704,9 @@ def topbar(current, resort_href, all_href, cm_href, in_href, units, updated, res
            powder_href=None, powder_hot=False):
     """One small line: Resort search · All resorts · Powder · cm / in · Updated 2 h ago.
 
+    Once the file is over STALE_AGE_H hours old the last item becomes the
+    update time and the age ("Updated Fri 11, 15:10 MST · 10 h old").
+
     "Powder" is in the accent on the other pages only when some resort clears a
     powder threshold (the accent marks fresh snow); on its own page it is the
     current tab in ink, so that page keeps one accent: the selected resort's row.
@@ -711,7 +725,11 @@ def topbar(current, resort_href, all_href, cm_href, in_href, units, updated, res
         cls = "nav-cur" if key == units else "nav-other"
         u.append(f'<a class="{cls}" href="{escape(href)}" target="_self">{key}</a>')
     title = escape(update_line(updated, resort))
-    upd = f'<span class="upd" title="{title}">{updated_ago(updated)}</span>'
+    age = age_hours(updated)
+    if age is not None and age > STALE_AGE_H:
+        upd = f'<span class="upd upd-old">{freshness_html(updated, resort)}</span>'
+    else:
+        upd = f'<span class="upd" title="{title}">{updated_ago(updated)}</span>'
     return (f'<div class="topbar label">{"".join(tabs)}'
             f'<span class="units">{u[0]} / {u[1]}</span>{upd}</div>')
 
@@ -950,6 +968,24 @@ def hero_range_words(resort, v, ctx):
     return f"Likely {lo:,}–{hi:,}\u202f{ctx.snow_unit}"
 
 
+# "Models", never "forecast", for model output (docs/copy_audit.md section 5).
+SMALL_HILL_SENTENCE = "Models give this small hill one figure."
+
+
+def figures_caption(rows, band):
+    """The line over a resort table saying which height its figures speak for.
+
+    A small hill has one forecast for the whole hill, so a table that holds
+    any says so, and a table of nothing else never claims a band."""
+    small = sum(1 for r in rows if single_point(r))
+    if rows and small == len(rows):
+        return "Each small hill has one figure."
+    word = BAND_WORD.get(band, "base")
+    if small:
+        return f"Figures are for {word}. Small hills have one figure."
+    return f"All figures are for {word}."
+
+
 def hero_block(resort, ctx):
     """The two numbers a skier needs in big lettering (user directive, 27 Nov):
     new snow next 3 days (accent, dominant) and current snow depth (ink, one
@@ -957,8 +993,13 @@ def hero_block(resort, ctx):
     v = next3(resort)
     if v is None:
         return ""
-    elev = _cap(BAND_WORD.get(hero_elevation(resort), "base"))
-    cap = [f"{elev}: {window_words(resort)}."]
+    if single_point(resort):
+        # The one sentence that says why this page has no base, mid and summit
+        # figures. It sits on the caption line: no sentence stands alone.
+        cap = [f"Whole hill: {window_words(resort)}.", SMALL_HILL_SENTENCE]
+    else:
+        elev = _cap(BAND_WORD.get(hero_elevation(resort), "base"))
+        cap = [f"{elev}: {window_words(resort)}."]
     rng = hero_range_words(resort, v, ctx)
     if rng:
         cap.append(f"{rng}.")
@@ -990,15 +1031,23 @@ def hero_block(resort, ctx):
 # Level 4: the mountain strip (spec 2.3)
 # --------------------------------------------------------------------------
 
+WHOLE_HILL_BAND = "Base–summit"
+
+
 def strip_bands(resort):
     """[(data band, label, low m, high m)], merging bands the model can't separate."""
+    if single_point(resort):
+        # One forecast for the whole hill: one row, labelled like three merged bands.
+        if resort.get("elevation_m") is None:
+            return []
+        return [("base", WHOLE_HILL_BAND, resort.get("elevation_m"), resort.get("summit_elevation_m"))]
     spec = [("summit", "Summit", "summit_elevation_m"), ("mid", "Mid", "mid_elevation_m"),
             ("base", "Base", "elevation_m")]
     bands = g(resort, "quality", "bands") or {}
     have = {e for e, _, key in spec if resort.get(key) is not None}
     if bands.get("mid_summit_same_72h") is True and {"summit", "mid"} <= have:
         if bands.get("base_mid_same_72h") is True and "base" in have:
-            return [("summit", "Base–summit", resort.get("elevation_m"), resort.get("summit_elevation_m"))]
+            return [("summit", WHOLE_HILL_BAND, resort.get("elevation_m"), resort.get("summit_elevation_m"))]
         out = [("summit", "Mid–summit", resort.get("mid_elevation_m"), resort.get("summit_elevation_m"))]
         if "base" in have:
             out.append(("base", "Base", resort.get("elevation_m"), None))
@@ -1134,7 +1183,13 @@ def band_rows(resort, ctx):
         hi_s = elev_str(hi, ctx.units) if hi is not None else None
         wide = f"{name} {lo_s}–{hi_s}{THIN}{u}" if hi_s else f"{name} {lo_s}{THIN}{u}"
         # The narrow label carries the unit too: a bare height is not an elevation.
-        out.append((wide, f"{name} {lo_s}{THIN}{u}", snow_val(next3_band(resort, band), ctx.units),
+        narrow = f"{name} {lo_s}{THIN}{u}"
+        if hi_s and name == WHOLE_HILL_BAND:
+            # The only row of the strip (every small hill): the range says base to
+            # summit by itself, where the name with the low end alone read as the
+            # base height under a summit label ("Base–summit 620 m").
+            narrow = f"{lo_s}–{hi_s}{THIN}{u}"
+        out.append((wide, narrow, snow_val(next3_band(resort, band), ctx.units),
                     _band_spoiler(resort, band)))
     return out
 
@@ -1161,6 +1216,8 @@ def strip_block(resort, ctx):
 
 
 def _bands_low_to_high(resort):
+    if single_point(resort):
+        return ["base"]   # the snow line cannot cut through one forecast
     return [b for b in ("base", "mid", "summit") if is_num(resort.get(BAND_ELEV_KEY[b]))]
 
 
@@ -1447,7 +1504,7 @@ def watch_day(resort, day, extended=False):
     dv = g(day, "derived") or {}
     out = []
     if not extended:
-        band = "mid" if resort.get("mid_elevation_m") is not None else "summit"
+        band = watch_band(resort)
         rr = g(dv, "rain_risk") or {}
         mx = g(dv, "mixed_risk") or {}
         # A wet-weather word needs wet weather that day at that band: "rain"
@@ -1685,13 +1742,18 @@ def _depth_title(r):
     return ", ".join(bits)
 
 
-def resort_row(r, units, selected_id, href, vmax, km=None, show_country=True, show_ext=False):
-    """One row: Resort (country) · [km] · bar · 3-day · 7-day · Last 3 days · Best ski day · Watch for · Snow depth · [8-15]."""
+def resort_row(r, units, selected_id, href, vmax, km=None, show_country=True, show_ext=False,
+               show_region=False):
+    """One row: Resort (country) · [km] · bar · 3-day · 7-day · Last 3 days · Best ski day · Watch for · Snow depth · [8-15].
+
+    show_region puts the region after the name in place of the country, for a
+    table whose rows all share one country (All resorts, Canada: the province)."""
     sel = r.get("id") == selected_id
     v3 = snow_val(next3(r), units)
     name = f'<a class="plain" href="{escape(href)}" target="_self">{escape(r.get("name") or "?")}</a>'
-    if show_country and r.get("country"):
-        name += f' <span class="label">{escape(r["country"])}</span>'
+    place = r.get("region") if show_region else (r.get("country") if show_country else None)
+    if place:
+        name += f' <span class="label">{escape(place)}</span>'
     cells = [f'<td class="first">{name}</td>']
     if km is not None:
         cells.append(f'<td class="r">{km}</td>')
@@ -1721,7 +1783,8 @@ def resort_row(r, units, selected_id, href, vmax, km=None, show_country=True, sh
 
 def compare_section(resort, rows, ctx, total_count, all_href):
     """Compare resorts: Show, Sort by and the table, with nothing in between."""
-    country = resort.get("country") or "Country"
+    # The country, or the province for a Canadian resort (data.scope_label).
+    country = scope_label(resort)
     all_word = "All 1 resort" if total_count == 1 else f"All {total_count} resorts"
     show = [ctx.link("Nearby", "is-current" if ctx.scope == "nearby" else "", scope="nearby"),
             ctx.link(country, "is-current" if ctx.scope == "country" else "", scope="country"),
@@ -1752,7 +1815,9 @@ def compare_section(resort, rows, ctx, total_count, all_href):
                 km = DASH if dk is None else f"{_round(dk if ctx.units == 'cm' else dk / 1.609344):,}"
         body.append(resort_row(r, ctx.units, resort.get("id"), ctx.href(resort=r.get("id", "")), vmax,
                                km=km, show_country=mixed))
-    cap = f"All figures are for {BAND_WORD.get(hero_elevation(resort), 'base')}."
+    # A small hill's own page still compares it with bigger resorts, whose
+    # figures are mid-mountain.
+    cap = figures_caption(rows, "mid" if single_point(resort) else hero_elevation(resort))
     return ('<div class="page sec"><h2 class="h40">Compare resorts</h2>'
             f'<p class="body words gap0">Show: {DOT.join(show)}</p>'
             f'<p class="body words">Sort by: {DOT.join(sorts)}</p>'
@@ -1823,12 +1888,16 @@ SOURCE_SHORT = {"open-meteo": "Open-Meteo", "snotel": "SNOTEL", "geosphere": "Ge
                 "jma": "Japan Meteorological Agency (AMeDAS)", "meteo-france": "Météo-France",
                 "meteocat": "Servei Meteorològic de Catalunya (XEMA)",
                 "tirol": "Tirol's weather, avalanche and river services",
-                "aemet": "AEMET OpenData", "tenki": "tenki.jp", "onthesnow": "OnTheSnow"}
-SOURCE_LICENCE = {"meteo-france": "Licence Ouverte 2.0", "tirol": "CC BY 4.0", "aemet": "CC BY 4.0"}
+                "aemet": "AEMET OpenData", "rscq": "Quebec climate network (RSCQ)",
+                "bcrfc": "BC River Forecast Centre snow stations",
+                "tenki": "tenki.jp", "onthesnow": "OnTheSnow"}
+SOURCE_LICENCE = {"open-meteo": "CC BY 4.0",
+                  "meteo-france": "Licence Ouverte 2.0", "tirol": "CC BY 4.0", "aemet": "CC BY 4.0",
+                  "rscq": "CC BY 4.0", "bcrfc": "Open Government Licence – British Columbia"}
 KIND_WORDS = {"model": "Forecast", "measured": "Snow depth", "resort_report": "Resort reports"}
 
 
-def footer(data, ctx=None):
+def footer(data, ctx=None, origin=None, github_note=None):
     debug = bool(getattr(ctx, "debug", False))
     groups = {}
     licences = []
@@ -1854,7 +1923,13 @@ def footer(data, ctx=None):
         out.append('<details class="ext src"><summary class="caption"><span class="u">Sources</span></summary>'
                    f'<p class="caption sentence">{body}</p></details>')
     if debug:
-        run = data.get("run") or {}
+        run = dict(data.get("run") or {})
+        # Where this page's file came from, and why GitHub's was not used when
+        # it was not (a file over the size cap must never fail silently).
+        if origin:
+            run["data_origin"] = origin
+        if github_note:
+            run["github_read"] = f"not used, {github_note}"
         dbg = "".join(f'<p class="caption">{escape(str(k))}: {escape(str(v))}</p>' for k, v in run.items())
         out.append(f'<div class="gap1">{dbg}</div>')
     return '<div class="page sec">' + "".join(out) + "</div>"

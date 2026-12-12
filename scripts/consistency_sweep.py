@@ -63,10 +63,6 @@ def sweep(data):
     cold_t = th.get("powder_cold_below_c", -8)
     warm_t = th.get("powder_warm_above_c", -3)
     snowy_min = th.get("snowy_day_min_cm", 1.0)
-    storm_min = th.get("storm_day_min_cm", 10)
-    storm_codes = set(th.get("storm_codes", [73, 75, 85, 86]))
-    storm_prob = th.get("storm_prob_pct", 50)
-    storm_3d = th.get("storm_3day_cm", 15)
     bb_prev = th.get("bluebird_prev24_cm", 10)
     bb_codes = set(th.get("bluebird_codes", [0, 1, 2]))
     bb_cloud = th.get("bluebird_cloud_mean_pct", 40)
@@ -92,7 +88,7 @@ def sweep(data):
     r01c = rule("R01c", "Band reports rain_mm > 0 although band temp_max_c <= -2 (physically suspect phase split)",
                 "Upstream (Open-Meteo) partitions rain/snow at grid-cell temperature, not at the requested "
                 "elevation. Not a fetcher bug; the page must not present this rain as fact at that band.")
-    r02 = rule("R02", "Bluebird true on a day with summit precip_prob >= 40% or summit snowfall > 0",
+    r02 = rule("R02", "Bluebird true on a day with summit snowfall > 0",
                "Spec formula for bluebird looks only at yesterday's snow and today's code/sunshine; it never "
                "requires today to be dry. Spec-formula gap.")
     r02b = rule("R02b", "Bluebird flag does not match recomputation from spec 1.9.1 (dry today, code 0-2, "
@@ -127,10 +123,10 @@ def sweep(data):
                 "Upstream: freezing_level_height comes from the model column, temperature_2m is lapse-rate "
                 "downscaled to the requested elevation. They can disagree by several degrees; rain_risk "
                 "trusts the freezing level. Spec-formula gap.")
-    r07 = rule("R07", "Storm reason 'heavy snow code' on a day with < storm_day_min_cm, or storm flag mismatches "
-               "recomputation", "Fetcher bug if any.")
+    r07 = rule("R07", "storm_incoming or storm_reasons set (they are no longer fetched: the daily "
+               "precipitation probability they needed is not asked for)", "Fetcher bug if any.")
     r08 = rule("R08", "powder_band inconsistent with powder_temp_c, or powder_temp_c present on a day below "
-               "snowy_day_min_cm, or outside summit temp_min..temp_max",
+               "snowy_day_min_cm, or above the summit temp_max",
                "Fetcher bug if band mismatch; range check is upstream rounding.")
     r09a = rule("R09a", "rain_risk true but rain_phase_mm < phase_min_mm, or rain_risk/phase/mixed_risk "
                 "mutually inconsistent (spec 1.9.2)", "Fetcher bug if any.")
@@ -255,31 +251,11 @@ def sweep(data):
                     if ss is None or abs(ss - tot) > 0.2 or hrs != 72:
                         r12.hit(abs((ss or 0) - tot), r, f"{e}: next_72h {tot} cm vs by_day sum {ss} ({hrs} h)")
 
-        # ---- R07 storm
-        use_summit = r.get("summit_elevation_m") is not None
-        se = "summit" if use_summit else "base"
-        for rs in flags.get("storm_reasons") or []:
-            if rs.get("reason") == "heavy snow code":
-                sf = g(by.get(rs["index"]), se, "snowfall_cm")
-                if sf is None or sf < storm_min:
-                    r07.hit(storm_min - (sf or 0), r, f"day {rs['index']} heavy-snow-code reason with {se} {sf} cm")
-        # recompute
-        conds = []
-        s3 = ssum([g(by.get(i), se, "snowfall_cm") for i in (1, 2, 3)])
-        conds.append(None if s3 is None else s3 >= storm_3d)
-        for i in range(7):
-            dp = g(by.get(i), se)
-            if not dp:
-                conds.append(None)
-                continue
-            parts = [None if dp.get("weather_code") is None else dp["weather_code"] in storm_codes,
-                     None if dp.get("precip_prob_pct") is None else dp["precip_prob_pct"] >= storm_prob,
-                     None if dp.get("snowfall_cm") is None else dp["snowfall_cm"] >= storm_min]
-            conds.append(False if False in parts else (None if None in parts else True))
-        exp = True if True in conds else (None if None in conds else False)
+        # ---- R07 storm flags: no longer fetched, so both must be null
         r07.checked += 1
-        if exp != flags.get("storm_incoming"):
-            r07.hit(5, r, f"storm_incoming={flags.get('storm_incoming')} but recomputed {exp}")
+        if flags.get("storm_incoming") is not None or flags.get("storm_reasons"):
+            r07.hit(5, r, f"storm_incoming={flags.get('storm_incoming')}, storm_reasons="
+                    f"{flags.get('storm_reasons')}: not null")
 
         # ---- R10 recent
         meas = g(r, "recent", "measured")
@@ -303,7 +279,12 @@ def sweep(data):
         for d in days:
             i, hz, dv = d["index"], d["horizon"], d.get("derived") or {}
             rr = dv.get("rain_risk") or {}
-            summit = d.get("summit") or {}
+            # The top point: the summit, or a one-point small hill's single (base) point,
+            # which is where the fetcher reads the snowfall, weather code and temperature of
+            # the bluebird and powder fields for such a hill.
+            one_point = r.get("single_point") is True or r.get("summit_elevation_m") is None
+            top_key = "base" if one_point else "summit"
+            summit = d.get(top_key) or {}
             prev = by.get(i - 1)
             label = f"{d['date']} (day {i})"
 
@@ -421,14 +402,13 @@ def sweep(data):
             # R02 bluebird
             if 0 <= i <= 6:
                 bb = dv.get("bluebird")
-                pp = summit.get("precip_prob_pct")
                 r02.checked += 1
-                if bb is True and ((pp is not None and pp >= 40) or (s is not None and s > 0)):
-                    r02.hit((pp or 0) + 10 * (s or 0), r,
-                            f"{label}: bluebird True, summit precip prob {pp}%, snow {s} cm, code "
+                if bb is True and s is not None and s > 0:
+                    r02.hit(10 * s, r,
+                            f"{label}: bluebird True, snow {s} cm, code "
                             f"{summit.get('weather_code')}, sunshine {summit.get('sunshine_s')} s of "
-                            f"{d.get('daylight_s')} s, prev-day summit {g(prev,'summit','snowfall_cm')} cm")
-                ps = g(prev, "summit", "snowfall_cm")
+                            f"{d.get('daylight_s')} s, prev-day summit {g(prev, top_key, 'snowfall_cm')} cm")
+                ps = g(prev, top_key, "snowfall_cm")
                 code = summit.get("weather_code")
                 cm, fh = dv.get("cloud_cover_lift_mean_pct"), dv.get("flat_light_hours")
                 parts = [None if ps is None else ps >= bb_prev,
@@ -449,9 +429,9 @@ def sweep(data):
                 r08.hit(5, r, f"{label}: powder_temp {pt} C band {pb}, expected {exp}")
             if pt is not None and (s is None or s < snowy_min):
                 r08.hit(2, r, f"{label}: powder_temp {pt} C on day with summit snow {s} cm")
-            tmin, tmx = summit.get("temp_min_c"), summit.get("temp_max_c")
-            if pt is not None and tmin is not None and tmx is not None and not (tmin - 0.1 <= pt <= tmx + 0.1):
-                r08.hit(abs(pt - tmx), r, f"{label}: powder_temp {pt} C outside summit {tmin}..{tmx} C")
+            tmx = summit.get("temp_max_c")
+            if pt is not None and tmx is not None and pt > tmx + 0.1:
+                r08.hit(abs(pt - tmx), r, f"{label}: powder_temp {pt} C above the summit's max {tmx} C")
 
     return R
 

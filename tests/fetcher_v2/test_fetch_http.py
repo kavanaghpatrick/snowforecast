@@ -124,7 +124,7 @@ def test_om_request_length_mismatch_is_rejected(f):
 # ----------------------------------------------------------------------------- Open-Meteo batching
 
 
-def _run_om(rules, names, kind="daily"):
+def _run_om(rules, names, kind="hourly_core"):
     tmpdir = tempfile.TemporaryDirectory()
     out = Path(tmpdir.name) / f"om_{kind}.json"
     with ReplayServer(rules) as s:
@@ -148,15 +148,16 @@ def _run_om(rules, names, kind="daily"):
 
 
 def test_openmeteo_batch_maps_points_to_bands(f):
-    pts = load_fixture("om_daily_probe.json")
+    """hourly_core is the one request kind with two points a resort (base and mid)."""
+    pts = load_fixture("om_hourly_probe.json")
     res = _run_om([{"path": "/v1/forecast", "mode": "replay", "om": pts}], ["Alta", "Snowbird", "Zermatt"])
     assert res["failed_chunks"] == []
     assert len(res["_log"]) == 1
     q = res["_log"][0]["query"]
     # batches follow the fetcher's resort order, not the order asked for
     order = [r for r in f.build_resorts() if r["name"] in ("Alta", "Snowbird", "Zermatt")]
-    flat = [(r["id"], lab, e) for r in order for lab, e in f._om_points(r)]
-    assert len(flat) == 9
+    flat = [(r["id"], lab, e) for r in order for lab, e in f._om_core_points(r)]
+    assert len(flat) == 6 and [lab for _, lab, _ in flat] == ["base", "mid"] * 3
     assert "elevation=" + ",".join(str(e) for _, _, e in flat) + "&" in q
     om = res["om"]
     assert set(om) == {"alta", "snowbird", "zermatt"}
@@ -166,15 +167,15 @@ def test_openmeteo_batch_maps_points_to_bands(f):
 
 
 def test_openmeteo_failed_batch_falls_back_per_resort():
-    pts = load_fixture("om_daily_probe.json")
+    pts = load_fixture("om_hourly_probe.json")
     one_point = json.dumps(pts[0]).encode()
     rules = [
-        # the 9-point batch call answers with one object: wrong length, so the batch fails at once
-        {"path": r"latitude=[^&]*(,[^&]*){8}&", "mode": "replay", "body": one_point},
+        # the 6-point batch call answers with one object: wrong length, so the batch fails at once
+        {"path": r"latitude=[^&]*(,[^&]*){5}&", "mode": "replay", "body": one_point},
         {"path": "/v1/forecast", "mode": "replay", "om": pts},
     ]
     res = _run_om(rules, ["Alta", "Snowbird", "Zermatt"])
-    assert res["failed_chunks"] == ["daily:0"]
+    assert res["failed_chunks"] == ["hourly_core:0"]
     assert len(res["_log"]) == 4                     # 1 batch + 3 single-resort calls
     assert set(res["om"]) == {"alta", "snowbird", "zermatt"}
     for r in res["resorts"]:
@@ -182,16 +183,16 @@ def test_openmeteo_failed_batch_falls_back_per_resort():
 
 
 def test_openmeteo_resort_failure_is_noted_not_filled():
-    pts = load_fixture("om_daily_probe.json")
+    pts = load_fixture("om_hourly_probe.json")
     err = fixture_bytes("om_error_daily_limit.json")
     rules = [
-        {"path": r"latitude=[^&]*(,[^&]*){8}&", "mode": "replay", "body": json.dumps(pts[0]).encode()},
+        {"path": r"latitude=[^&]*(,[^&]*){5}&", "mode": "replay", "body": json.dumps(pts[0]).encode()},
         # Zermatt (lat 45.9872) gets Open-Meteo's recorded daily-limit error on its own call
         {"path": r"latitude=45\.9872", "mode": "replay", "body": err},
         {"path": "/v1/forecast", "mode": "replay", "om": pts},
     ]
     res = _run_om(rules, ["Alta", "Snowbird", "Zermatt"])
-    assert "daily:zermatt" in res["failed_chunks"]
+    assert "hourly_core:zermatt" in res["failed_chunks"]
     assert "zermatt" not in res["om"]
     z = next(r for r in res["resorts"] if r["name"] == "Zermatt")
-    assert "Open-Meteo daily call failed for this resort" in z["notes"]
+    assert "Open-Meteo hourly_core call failed for this resort" in z["notes"]

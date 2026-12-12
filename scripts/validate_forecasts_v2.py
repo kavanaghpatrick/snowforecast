@@ -2,8 +2,17 @@
 """Validate data/forecasts_v2.json against schema_version 3 (spec section 2.9).
 
 Importable:
-    validate(obj, expected_count=86) -> list[str]   (empty list means valid)
+    validate(obj, expected_count=None) -> list[str]  (empty list means valid)
     health(obj, max_age_h=None) -> list[str]         (empty list means healthy)
+
+There is no resort count in this file. The fetcher passes the size of its own roster
+(len(build_resorts()), or the subset size for --only) as expected_count before it writes;
+with expected_count None the file's own run.resort_count must be a whole number equal to
+the number of resorts in it.
+
+A small hill (under SMALL_HILL_VERTICAL_M of vertical) has one forecast point at its base
+elevation and carries "single_point": true: it keeps its real summit_elevation_m, and its
+mid and summit forecast bands are null (see _check_single_point).
 
 CLI:
     python3 scripts/validate_forecasts_v2.py data/forecasts_v2.json [--health] [--max-age-h H]
@@ -17,8 +26,6 @@ import json
 import math
 import sys
 from datetime import date, datetime, timedelta, timezone
-
-EXPECTED_RESORTS = 86
 
 TOP_KEYS = ["schema_version", "updated", "run", "thresholds", "sources", "resorts"]
 RUN_KEYS = ["started_utc", "finished_utc", "duration_s", "resort_count", "open_meteo", "coverage", "warnings"]
@@ -37,6 +44,11 @@ STATION_KEYS = ["provider", "id", "name", "lat", "lon", "elevation_m", "distance
                 "swe_change_24h_mm", "swe_mm", "series"]
 DAY_KEYS = ["date", "index", "horizon", "sunrise_local", "sunset_local", "daylight_s",
             "base", "mid", "summit", "derived"]
+# Keys are required, values may be null. Since the fetcher trimmed its Open-Meteo requests
+# (12 Dec 2026) these are always null: precip_hours, precip_prob_pct, temp_min_c, wind_max_kmh,
+# wind_dir_deg and uv_max in a day point (weather_code and sunshine_s too, except at the
+# resort's top point), wind_chill_min_c, next_72h.precip_prob_max_pct, flags.storm_incoming
+# and storm_reasons, the points of "now", and temp_c / summit_temp_c.
 DAYPOINT_KEYS = ["snowfall_cm", "rain_mm", "precip_mm", "precip_hours", "precip_prob_pct",
                  "temp_max_c", "temp_min_c", "wind_max_kmh", "gust_max_kmh", "wind_dir_deg",
                  "weather_code", "sunshine_s", "uv_max"]
@@ -50,13 +62,19 @@ HOURLY_DERIVED = ["freezing_level_max_m", "freezing_level_precip_min_m", "freezi
 WEEK_KEYS = ["base_cm", "mid_cm", "summit_cm", "best_snow_day", "best_ski_day", "best_ski_day_score_cm"]
 FLAG_KEYS = ["storm_incoming", "storm_reasons", "bluebird_days", "wind_hold_days", "rain_days"]
 QUALITY_KEYS = ["forecast_ok", "summit_forecast_ok", "depth_ok", "notes"]
-STATION_PROVIDERS = ("SNOTEL", "GeoSphere", "SLF", "JMA", "Meteo-France", "Meteocat", "Tirol", "AEMET")
+STATION_PROVIDERS = ("SNOTEL", "GeoSphere", "SLF", "JMA", "Meteo-France", "Meteocat", "Tirol", "AEMET",
+                     "RSCQ", "BCRFC")
 PROVIDERS = {None, "OnTheSnow", "tenki.jp", *STATION_PROVIDERS}
 MAX_STATION_DISTANCE_KM = 15
+OM_OVER_PLAN = 1.10   # health: Open-Meteo's charge may pass the fetcher's plan by this factor
 MEASURED_KINDS = {"depth_change", "resort_reported_new_snow", "measured_new_snow",
                   "station_modelled_new_snow"}
 MEASURED_KEYS = ["kind", "provider", "label", "h24_cm", "h48_cm", "h72_cm", "observed_utc"]
-COUNTRIES = {"USA", "Austria", "Switzerland", "Japan", "France", "Spain"}
+COUNTRIES = {"USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain"}
+# Models a resort's comparison may name (the fetcher's MODEL_GROUPS).
+MODEL_NAMES = {"best_match", "ecmwf_ifs025", "icon_d2", "gem_seamless"}
+# Below this much vertical a resort has one forecast point (the fetcher's constant).
+SMALL_HILL_VERTICAL_M = 300
 NONNEG_SUFFIXES = ("snowfall_cm", "rain_mm", "precip_mm")
 # Keys that are never negative wherever they appear (depths, SWE, new snow, report values,
 # forecast totals). Depth changes (change_*_cm) and recent.measured of kind depth_change can be.
@@ -111,6 +129,10 @@ def _is_num_or_none(v):
     return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
 
 
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _is_bool_or_none(v):
     return v is None or isinstance(v, bool)
 
@@ -147,7 +169,7 @@ def _check_times(where, value, updated, errs):
         errs.append(f"{where}: {value} is after the file's update time")
 
 
-def validate(obj, expected_count=EXPECTED_RESORTS):
+def validate(obj, expected_count=None):
     errs: list[str] = []
     if _missing(obj, TOP_KEYS, "top", errs):
         return errs
@@ -176,6 +198,8 @@ def validate(obj, expected_count=EXPECTED_RESORTS):
     rcount = obj["run"].get("resort_count") if isinstance(obj["run"], dict) else None
     if rcount is not None and rcount != len(resorts):
         errs.append(f"run.resort_count {rcount} != {len(resorts)} resorts in the file")
+    if expected_count is None and (not isinstance(rcount, int) or isinstance(rcount, bool)):
+        errs.append(f"run.resort_count is not a whole number: {rcount!r}")
     ids = [r.get("id") if isinstance(r, dict) else None for r in resorts]
     if len(ids) != len(set(ids)):
         errs.append("resort ids are not unique")
@@ -332,6 +356,49 @@ def _check_resort(r, w, updated, errs):
             errs.append(f"{w}: quality.depth_ok inconsistent")
     if r["summit_elevation_m"] is None and r["next_72h"].get("summit_cm") is not None:
         errs.append(f"{w}: summit forecast without summit elevation")
+    _check_models(r["models"], w, errs)
+    if "single_point" in r:
+        _check_single_point(r, w, errs)
+
+
+def _check_models(m, w, errs):
+    """models.compared names known models, and every day has a value slot for each of them."""
+    if m is None:
+        return
+    compared, days = m.get("compared"), m.get("days")
+    if not isinstance(compared, list) or not set(compared) <= MODEL_NAMES:
+        errs.append(f"{w}: models.compared {compared!r} is not a list of known models")
+        return
+    if not isinstance(days, list):
+        errs.append(f"{w}: models.days is not a list")
+        return
+    for day in days:
+        vals = day.get("snowfall_cm") if isinstance(day, dict) else None
+        if not isinstance(vals, dict) or not set(compared) <= set(vals):
+            errs.append(f"{w}: models day lacks a snowfall_cm value for each compared model")
+            return
+
+
+def _check_single_point(r, w, errs):
+    """A small hill: one forecast point at the base elevation, the real summit kept."""
+    if r["single_point"] is not True:
+        errs.append(f"{w}: single_point is {r['single_point']!r}, not true")
+        return
+    top = r["summit_elevation_m"]
+    if not isinstance(top, int) or isinstance(top, bool) or not isinstance(r["elevation_m"], int) \
+            or not 0 <= top - r["elevation_m"] < SMALL_HILL_VERTICAL_M:
+        errs.append(f"{w}: single_point needs a summit under {SMALL_HILL_VERTICAL_M} m above the base")
+    extra = [f"next_72h.{k}" for k in ("mid_cm", "summit_cm") if r["next_72h"].get(k) is not None]
+    extra += [f"week.{k}" for k in ("mid_cm", "summit_cm") if r["week"].get(k) is not None]
+    if r["now"].get("summit") is not None:
+        extra.append("now.summit")
+    if any(isinstance(d, dict) and (d.get("mid") is not None or d.get("summit") is not None)
+           for d in r["days"]):
+        extra.append("days[].mid/summit")
+    if extra:
+        errs.append(f"{w}: single_point resort has mid or summit forecast values {extra}")
+    if r["quality"].get("summit_forecast_ok"):
+        errs.append(f"{w}: single_point resort with summit_forecast_ok")
 
 
 def _check_band_fields(der, where, errs):
@@ -369,6 +436,13 @@ def health(obj, max_age_h=None, now=None):
     run = obj.get("run") if isinstance(obj.get("run"), dict) else {}
     for w in run.get("warnings") or []:
         problems.append(f"run warning: {w}")
+    # Open-Meteo charged clearly more than the fetcher planned for this roster: the plan
+    # (and with it the number of runs a day that fit the free allowance) is out of date.
+    om = run.get("open_meteo") if isinstance(run.get("open_meteo"), dict) else {}
+    used, planned = om.get("weighted_calls"), om.get("planned_weighted_calls")
+    if _is_num(used) and _is_num(planned) and planned > 0 and used > planned * OM_OVER_PLAN:
+        problems.append(f"Open-Meteo charged {used:g} weighted calls, more than 10% over the "
+                        f"{planned:g} planned for this run")
     resorts = [r for r in obj.get("resorts") or [] if isinstance(r, dict)]
 
     def sts(r):
@@ -406,7 +480,7 @@ def main(argv=None):
     expected = args.expected_count
     if expected is None:
         rc_ = (obj.get("run") or {}).get("resort_count") if isinstance(obj, dict) else None
-        expected = rc_ if isinstance(rc_, int) and not isinstance(rc_, bool) else EXPECTED_RESORTS
+        expected = rc_ if isinstance(rc_, int) and not isinstance(rc_, bool) else None
     errs = validate(obj, expected_count=expected)
     for e in errs:
         print(f"INVALID: {e}")

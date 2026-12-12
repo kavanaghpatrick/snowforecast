@@ -102,7 +102,7 @@ def test_real_file_depth_never_from_a_stale_station(f, resorts_by_name, real_run
 
 
 @pytest.mark.parametrize("key", ["JMA", "Meteo-France:auto", "Meteo-France:manual", "Meteocat", "Tirol",
-                                 "GeoSphere", "SLF:imis", "SLF:study_plot", "AEMET"])
+                                 "GeoSphere", "SLF:imis", "SLF:study_plot", "AEMET", "RSCQ", "BCRFC"])
 def test_age_limit_boundary(f, resorts_by_name, run_started, key):
     limit = f.STATION_MAX_AGE_H[key]
     provider = key.split(":")[0]

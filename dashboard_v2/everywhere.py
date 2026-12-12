@@ -21,8 +21,8 @@ from urllib.parse import urlencode
 
 from data import (best_display_value, best_ski_index, extended_total, g, is_num, name_key, next3,
                   recent_fallen, week_total)
-from render import (DOT, THIN, prose_num, resort_row, scale_max, snow_str, snow_val, th_text,
-                    topbar, watch_resort)
+from render import (DOT, THIN, figures_caption, prose_num, resort_row, scale_max, snow_str, snow_val,
+                    th_text, topbar, watch_resort)
 
 # key, header, numeric (right-aligned), first-click direction
 COLS = (
@@ -120,12 +120,16 @@ def sort_all(resorts, col, direction, units="cm"):
     return present + missing
 
 
-# Mountain-range filters (user directive, 27 Nov): Japan / Alps / Pyrenees / US.
+# Mountain-range filters (user directive, 27 Nov): Japan / Alps / Pyrenees / US,
+# and Canada beside the US since its resorts joined.
 # Membership is by country, except the Pyrenees, which are a region (Spain's
 # Sierra Nevada honestly matches no range and shows only under All).
 RANGES = (("all", "All"), ("japan", "Japan"), ("alps", "Alps"),
-          ("pyrenees", "Pyrenees"), ("us", "US"))
+          ("pyrenees", "Pyrenees"), ("us", "US"), ("canada", "Canada"))
 RANGE_KEYS = tuple(k for k, _ in RANGES)
+# Under a one-country filter the country word says nothing 211 times over:
+# the rows carry the province instead.
+REGION_LABEL_RANGES = ("canada",)
 _ALPS_COUNTRIES = {"Austria", "Switzerland", "Italy", "Germany", "Slovenia"}
 
 
@@ -135,6 +139,8 @@ def in_range(resort, key):
         return c == "Japan"
     if key == "us":
         return c == "USA"
+    if key == "canada":
+        return c == "Canada"
     if key == "pyrenees":
         return "Pyrenees" in reg
     if key == "alps":
@@ -188,7 +194,8 @@ def page(resorts, col, direction, units, resort_id, debug=False, rng="all"):
 
     vmax = scale_max([snow_val(next3(r), units) for r in rows], units)
     body = [resort_row(r, units, resort_id, _href(resort=r.get("id", ""), units=units, **extra), vmax,
-                       show_country=True, show_ext=True) for r in rows]
+                       show_country=True, show_ext=True, show_region=rng in REGION_LABEL_RANGES)
+            for r in rows]
 
     shows = []
     for key, text in RANGES:
@@ -204,8 +211,9 @@ def page(resorts, col, direction, units, resort_id, debug=False, rng="all"):
         cls = ' class="is-current"' if key == col else ""
         sorts.append(f'<a href="{escape(href)}" target="_self"{cls}>{text}</a>')
 
-    # Every number speaks for mid-mountain (data.hero_elevation; docs/snowline_decision.md).
-    cap = "All figures are for mid-mountain."
+    # Every number speaks for mid-mountain (data.hero_elevation; docs/snowline_decision.md),
+    # except a small hill's, whose one forecast is all it has.
+    cap = figures_caption(rows, "mid")
     lead = leaders(resorts, units, resort_id, extra)
     lead_html = f'<p class="leaders prose gap1">{lead}</p>' if lead else ""
     return (

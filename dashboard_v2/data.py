@@ -7,6 +7,7 @@ value: every helper returns None when its input is None, and zero stays zero.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import time
@@ -26,7 +27,11 @@ LOCAL_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "forecasts_v
 SCOPES = ("nearby", "country", "all")
 SORTS = ("next3", "week", "best", "depth", "name")
 UNITS = ("cm", "in")
-COUNTRY_ORDER = ("USA", "Austria", "Switzerland", "France", "Spain", "Japan")
+COUNTRY_ORDER = ("USA", "Canada", "Austria", "Switzerland", "France", "Spain", "Japan")
+# Countries with too many resorts for one comparison table (Canada has 211):
+# their "country" scope and their picker grouping go by region, which for
+# Canada is the province.
+REGION_SCOPED_COUNTRIES = ("Canada",)
 
 
 def name_key(s):
@@ -64,12 +69,26 @@ def _usable(obj) -> bool:
 
 GITHUB_SOCKET_TIMEOUT_S = 4   # the bundled local copy is always there as a fallback
 GITHUB_DEADLINE_S = 15        # whole read, so a slow trickle cannot hold a visitor
-GITHUB_MAX_BYTES = 8 * 1024 * 1024
+# The file is about 39 KB a resort with three forecast points and 29 KB with
+# one: 3.3 MB at 86 resorts, about 10 MB at 308 (147 with three points, 161
+# with one). The cap only has to stop a runaway or wrong response, so it sits
+# at three times that: 32 MB holds about 750 three-point resorts and parses in
+# well under a second.
+GITHUB_MAX_BYTES = 32 * 1024 * 1024
+_TOO_BIG = f"file is over {GITHUB_MAX_BYTES // (1024 * 1024)} MB"
+
+_log = logging.getLogger("snowforecast.dashboard")
 
 
 def _read_github(url=GITHUB_DATA_URL):
+    """The parsed file from GitHub, or None (the caller then uses the bundled copy)."""
+    return _fetch_github(url)[0]
+
+
+def _fetch_github(url=GITHUB_DATA_URL):
+    """(parsed file, None), or (None, why it was not used) in a few plain words."""
     try:
-        # gzip: the 3 MB file is about 280 KB on the wire.
+        # gzip: the 10 MB file is about 1 MB on the wire.
         req = urllib.request.Request(url, headers={"User-Agent": "snowforecast-dashboard/3",
                                                    "Accept-Encoding": "gzip"})
         deadline = time.monotonic() + GITHUB_DEADLINE_S
@@ -78,25 +97,27 @@ def _read_github(url=GITHUB_DATA_URL):
             encoding = (resp.headers.get("Content-Encoding") or "").strip().lower()
             while True:
                 if time.monotonic() > deadline:
-                    return None
+                    return None, f"took over {GITHUB_DEADLINE_S} s"
                 chunk = resp.read(64 * 1024)
                 if not chunk:
                     break
                 size += len(chunk)
                 if size > GITHUB_MAX_BYTES:
-                    return None
+                    return None, _TOO_BIG
                 chunks.append(chunk)
         body = b"".join(chunks)
         if encoding == "gzip":
             d = zlib.decompressobj(16 + zlib.MAX_WBITS)
             body = d.decompress(body, GITHUB_MAX_BYTES + 1)
-            if not d.eof or len(body) > GITHUB_MAX_BYTES:   # truncated, or bigger than allowed
-                return None
+            if len(body) > GITHUB_MAX_BYTES:
+                return None, _TOO_BIG
+            if not d.eof:
+                return None, "download was cut short"
         elif encoding not in ("", "identity"):
-            return None
-        return json.loads(body.decode("utf-8"))
-    except Exception:
-        return None
+            return None, f"unknown encoding {encoding[:20]}"
+        return json.loads(body.decode("utf-8")), None
+    except Exception as e:
+        return None, type(e).__name__
 
 
 def _read_local():
@@ -109,22 +130,28 @@ def _read_local():
 
 @st.cache_data(ttl=300, show_spinner=False)
 def load():
-    """Return (data, origin, error).
+    """Return (data, origin, error, github_note).
 
     origin is "github" or "local"; error is None, "missing" or "old".
+    github_note is None when the GitHub read worked, else why it did not, so
+    a refused read (a file over the size cap, say) is never silent: it is
+    logged here and shown on the page under ?debug=1.
     """
+    gh, note = _fetch_github()
+    if note:
+        _log.warning("GitHub forecast file not used (%s); trying the bundled copy", note)
     candidates = []
-    for origin, obj in (("github", _read_github()), ("local", _read_local())):
+    for origin, obj in (("github", gh), ("local", _read_local())):
         if obj is not None:
             candidates.append((origin, obj))
     if not candidates:
-        return None, None, "missing"
+        return None, None, "missing", note
     usable = [(o, d) for o, d in candidates if _usable(d)]
     if not usable:
-        return None, None, "old"
+        return None, None, "old", note
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     origin, obj = max(usable, key=lambda od: _parse_utc(od[1].get("updated")) or epoch)
-    return obj, origin, None
+    return obj, origin, None, note
 
 
 # --------------------------------------------------------------------------
@@ -164,6 +191,14 @@ def has_summit(resort) -> bool:
     return resort.get("summit_elevation_m") is not None
 
 
+def single_point(resort) -> bool:
+    """True for a small hill (under 300 m of vertical): the file carries one
+    forecast, under "base", that stands for the whole hill. Its mid and summit
+    heights are real but hold no forecast, so every band choice asks this
+    first and never reads an empty band."""
+    return resort.get("single_point") is True
+
+
 BAND_ELEV_KEY = {"base": "elevation_m", "mid": "mid_elevation_m", "summit": "summit_elevation_m"}
 BAND_WORD = {"base": "base", "mid": "mid-mountain", "summit": "summit"}
 
@@ -181,8 +216,9 @@ def hero_elevation(resort):
 # --------------------------------------------------------------------------
 # Rain the model's own column calls snow (docs/snowline_decision.md)
 #
-# Open-Meteo splits rain from snow at the grid cell's own terrain height, not at
-# the height we ask for. When a band sits at or above the freezing level in every
+# Open-Meteo's rain/snow split does not follow the height we ask for all the way:
+# the height moves the temperature, and with it the split, and can change the grid
+# cell chosen, but rain can still be reported above the freezing level. When a band sits at or above the freezing level in every
 # wet hour of a day, and its own hour-by-hour phase has no rain, the cell's
 # "rain" there is snow by the same model's temperatures. We count that water as
 # snow at Open-Meteo's own 0.7 cm per mm. Nothing is estimated: the water and
@@ -327,11 +363,26 @@ def recent_fallen(resort):
 
 def flag_band(resort):
     """The band rain flags speak about: mid, else summit, else base."""
+    if single_point(resort):
+        return "base"
     if resort.get("mid_elevation_m") is not None:
         return "mid"
     if resort.get("summit_elevation_m") is not None:
         return "summit"
     return "base"
+
+
+def watch_band(resort):
+    """The band the per-day rain and wet-snow words speak about: mid, else
+    summit; a small hill's one forecast."""
+    if single_point(resort):
+        return "base"
+    return "mid" if resort.get("mid_elevation_m") is not None else "summit"
+
+
+def top_band(resort):
+    """The highest band that holds a forecast: summit; a small hill's one forecast."""
+    return "base" if single_point(resort) else "summit"
 
 
 def rain_threat_72h(resort):
@@ -415,11 +466,26 @@ def default_resort(resorts):
     return best
 
 
+def region_scoped(resort) -> bool:
+    return resort.get("country") in REGION_SCOPED_COUNTRIES and bool(resort.get("region"))
+
+
+def scope_label(resort):
+    """The word on the "country" scope link: the country, or the province for
+    a Canadian resort, whose scope is its province."""
+    if region_scoped(resort):
+        return resort["region"]
+    return resort.get("country") or "Country"
+
+
 def scope_resorts(resorts, selected, scope):
     if scope == "all":
         return list(resorts)
     if scope == "country":
-        return [r for r in resorts if r.get("country") == selected.get("country")]
+        same = [r for r in resorts if r.get("country") == selected.get("country")]
+        if region_scoped(selected):
+            same = [r for r in same if r.get("region") == selected.get("region")]
+        return same
     with_d = []
     for r in resorts:
         d = distance_km(selected, r)
@@ -652,7 +718,10 @@ def post_gust_kmh(day, band):
 
 
 def powder_band_key(resort):
-    """The band the score speaks for: mid, else summit (the ski_score band)."""
+    """The band the score speaks for: mid, else summit (the ski_score band);
+    a small hill's one forecast."""
+    if single_point(resort):
+        return "base"
     if resort.get("mid_elevation_m") is not None:
         return "mid"
     if resort.get("summit_elevation_m") is not None:
@@ -718,7 +787,7 @@ def powder_score(resort, day):
     wp = 1 if gust <= POWDER_CALM_GUST_KMH else 0
     q = tp + wp
     nxt = day_by_index(resort, day.get("index") + 1)
-    n_tmax = g(nxt, "summit", "temp_max_c")
+    n_tmax = g(nxt, top_band(resort), "temp_max_c")
     n_rr = g(nxt, "derived", "rain_risk", band)
     crust = (is_num(n_tmax) and n_tmax > 0) or n_rr is True
     return {**out, "ok": True, "q": q, "tp": tp, "wp": wp, "label": POWDER_LABELS[q], "crust": crust}

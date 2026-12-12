@@ -11,9 +11,9 @@ copied from the session scratchpad so the suite does not depend on it):
                                    summit 2,131 m, past_days=3, 10 days (scratchpad om/now.json)
   om_hourly_timberline_bands.json  Open-Meteo hourly, Timberline cells at 1,219 / 1,911 / 2,603 m,
                                    7 days from 27 Nov (scratchpad om/timberline.json)
-  om_daily_probe.json              Open-Meteo daily, fetcher's DAILY_VARS, Alta base, Snowbird
+  om_daily_probe.json              Open-Meteo daily, the 15 variables of that date, Alta base, Snowbird
                                    summit, Zermatt base (scratchpad probe/a.json)
-  om_hourly_probe.json             Open-Meteo hourly + current, fetcher's HOURLY_VARS, Snowbird
+  om_hourly_probe.json             Open-Meteo hourly + current, the variables of that date, Snowbird
                                    3,215 m and Zermatt 3,883 m (scratchpad probe/b.json)
   om_models_probe.json             Open-Meteo per-model daily snowfall (scratchpad probe/c.json)
   om_error_daily_limit.json        Open-Meteo's own error answer when this machine's daily quota ran
@@ -23,6 +23,9 @@ copied from the session scratchpad so the suite does not depend on it):
   meteocat_readings.json / meteocat_stations.json
                                    Meteocat XEMA snow depth (variable 38) and station metadata
   jma_amedastable_subset.json      JMA AMeDAS station table entries 16126 and 35426
+  rscq_horaire_24h_subset.csv.gz / bcrfc_sd_subset.csv.gz / bcrfc_stations_subset.json
+                                   Quebec RSCQ hourly file and BC River Forecast Centre snow stations,
+                                   recorded 11 Dec 2026 18:48 UTC (see test_canada_stations.py)
   forecasts_v2_run_20261127T1215Z.json.gz
                                    data/forecasts_v2.json as written by the 27 Nov 12:15 UTC run
   forecasts_v2_replay_smoke.json.gz

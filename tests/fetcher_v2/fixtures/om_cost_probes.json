@@ -1,0 +1,174 @@
+{
+ "recorded_utc": "2026-12-11T23:50:16Z",
+ "probes": [
+  {
+   "name": "t1_daily10_fd14",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,precipitation_sum,precipitation_probability_max,temperature_2m_max,wind_gusts_10m_max,weather_code,sunrise,sunset,sunshine_duration&forecast_days=14&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "103.356445",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:49:55 GMT"
+   },
+   "bytes": 1946
+  },
+  {
+   "name": "t2_daily9_fd15",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max,weather_code,sunrise,sunset,sunshine_duration&forecast_days=15&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "102.356445",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:49:56 GMT"
+   },
+   "bytes": 1921
+  },
+  {
+   "name": "t3_daily10_fd16_pd3",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,precipitation_sum,precipitation_probability_max,temperature_2m_max,wind_gusts_10m_max,weather_code,sunrise,sunset,sunshine_duration&forecast_days=16&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.3571428",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "100.99902",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:49:58 GMT"
+   },
+   "bytes": 2391
+  },
+  {
+   "name": "t4_hourly17_nocurrent",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,apparent_temperature,cloud_cover,cloud_cover_low,cloud_cover_mid,visibility,wind_speed_10m,wind_gusts_10m,freezing_level_height,snowfall_height,precipitation_probability,wind_speed_700hPa,weather_code,is_day&forecast_days=7&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.7",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "99.29883",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:00 GMT"
+   },
+   "bytes": 24121
+  },
+  {
+   "name": "t5_hourly12_plus_plev4",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,wind_gusts_10m,freezing_level_height,snowfall_height,cloud_cover,cloud_cover_low,cloud_cover_mid,visibility,wind_speed_700hPa,temperature_850hPa,temperature_700hPa,temperature_600hPa,temperature_500hPa&forecast_days=7&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.6",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "97.69922",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:02 GMT"
+   },
+   "bytes": 25062
+  },
+  {
+   "name": "t6_hourly7_fd15_pd3",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,wind_gusts_10m,freezing_level_height,snowfall_height&forecast_days=15&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "96.69922",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:04 GMT"
+   },
+   "bytes": 24971
+  },
+  {
+   "name": "t7_models3x3_fd15",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,wind_gusts_10m_max&models=best_match,ecmwf_ifs025,gem_seamless&forecast_days=15&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "95.69922",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:06 GMT"
+   },
+   "bytes": 1681
+  },
+  {
+   "name": "t12_hourly3_current8",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation&current=temperature_2m,apparent_temperature,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,freezing_level_height,is_day&forecast_days=7&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.1",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "94.59961",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:07 GMT"
+   },
+   "bytes": 6508
+  },
+  {
+   "name": "t13_hourly10_fd14",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,wind_gusts_10m,freezing_level_height,snowfall_height,cloud_cover,cloud_cover_low,cloud_cover_mid&forecast_days=11&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "93.59961",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:08 GMT"
+   },
+   "bytes": 22681
+  },
+  {
+   "name": "t14_daily7_fd15_pd3",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max,sunrise,sunset&forecast_days=15&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.0",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "92.59961",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:10 GMT"
+   },
+   "bytes": 1890
+  },
+  {
+   "name": "t15_merged_base_h7_d7",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,wind_gusts_10m,freezing_level_height,snowfall_height&daily=snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max,sunrise,sunset&forecast_days=15&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.8",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "90.799805",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:12 GMT"
+   },
+   "bytes": 26671
+  },
+  {
+   "name": "t16_merged_mid_h7_d5",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&hourly=snowfall,rain,precipitation,temperature_2m,wind_gusts_10m,freezing_level_height,snowfall_height&daily=snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max&forecast_days=15&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.5428572",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "89.256836",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:14 GMT"
+   },
+   "bytes": 25926
+  },
+  {
+   "name": "t17_daily9_fd15_pd3",
+   "url": "https://api.open-meteo.com/v1/forecast?latitude=40.59&longitude=-111.64&elevation=3215&daily=snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max,weather_code,sunrise,sunset,sunshine_duration&forecast_days=15&past_days=3&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius&timezone=auto",
+   "headers": {
+    "X-RateLimit-Cost": "1.1571428",
+    "X-RateLimit-Limit": "10000.0",
+    "X-RateLimit-Remaining": "88.09961",
+    "X-RateLimit-Reset": "1797033622",
+    "X-RateLimit-Window": "86400",
+    "Date": "Fri, 11 Dec 2026 23:50:16 GMT"
+   },
+   "bytes": 2181
+  }
+ ]
+}

@@ -155,9 +155,10 @@ def test_lift_hour_fields(f, snowbird_days):
         lt = _lift_times(h, d)
         der = d["derived"]
         assert der["lift_hours_snowfall_cm"] == round(sum(h.series("snowfall", lt)), 1)
-        assert der["wind_chill_min_c"] == round(min(h.series("apparent_temperature", lt)), 1)
+        # the recorded probe carries apparent temperature, but it is no longer fetched or read
+        assert "apparent_temperature" in h.h and der["wind_chill_min_c"] is None
         assert der["cloud_cover_lift_mean_pct"] == half_up(sum(h.series("cloud_cover", lt)) / len(lt))
-        # the recorded probe predates cloud_cover_low/mid in HOURLY_VARS: flat light is unknown, not 0
+        # the recorded probe predates cloud_cover_low/mid in the request: flat light is unknown, not 0
         assert "cloud_cover_low" not in h.h
         assert der["flat_light_hours"] is None
         assert der["bluebird"] in (None, False)
@@ -201,7 +202,7 @@ def test_past_model_day_points_keep_amounts_temps_and_gust(f, snowbird_days):
             kept = {k for k, v in d["summit"].items() if v is not None}
             assert kept <= set(f.PAST_DAY_POINT_KEYS)
             assert d["summit"]["temp_max_c"] == round(dd["temperature_2m_max"][i], 1)
-            assert d["summit"]["temp_min_c"] == round(dd["temperature_2m_min"][i], 1)
+            assert dd["temperature_2m_min"][i] is not None and d["summit"]["temp_min_c"] is None   # not fetched now
             assert d["summit"]["gust_max_kmh"] == half_up(dd["wind_gusts_10m_max"][i])
             assert d["summit"]["weather_code"] is None and d["summit"]["sunshine_s"] is None
             seen += 1
@@ -360,16 +361,19 @@ def test_real_storm_flags(real_run_doc, T):
     assert 0 < n_true < 86
 
 
-def test_storm_code_alone_is_not_a_storm(f, T, real_run_doc):
-    """A heavy-snow code with 0 cm must not flag a storm (spec 1.11 QA note)."""
-    import copy
-    r = copy.deepcopy(next(x for x in real_run_doc["resorts"] if x["summit_elevation_m"] is not None))
-    for d in r["days"]:
-        if d["summit"] is not None:
-            d["summit"].update({"weather_code": 75, "precip_prob_pct": 90, "snowfall_cm": 0.0})
-    flags = f.storm_flags(r["days"], use_summit=True)
-    assert flags["storm_incoming"] is False
-    assert flags["storm_reasons"] == []
+def test_storm_flags_are_null_and_the_other_flags_are_unchanged(f, real_run_doc):
+    """The storm flag needed the daily precipitation probability, which is no longer
+    fetched: storm_incoming and storm_reasons are null whatever the days say (here the
+    recorded real days, which did flag storms), and the other flags are computed as before."""
+    n_storm = 0
+    for r in real_run_doc["resorts"]:
+        flags = f.storm_flags(r["days"], use_summit=r["summit_elevation_m"] is not None)
+        assert flags["storm_incoming"] is None and flags["storm_reasons"] is None, r["id"]
+        assert set(flags) == set(r["flags"])
+        for k in ("bluebird_days", "wind_hold_days", "rain_days", "mixed_days"):
+            assert flags[k] == r["flags"][k], (r["id"], k)
+        n_storm += r["flags"]["storm_incoming"] is True
+    assert n_storm > 0
 
 
 def test_storm_unknown_when_snow_missing(f, real_run_doc):

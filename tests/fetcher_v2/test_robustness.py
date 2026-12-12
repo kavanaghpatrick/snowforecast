@@ -201,6 +201,25 @@ def test_hanging_report_site_cannot_use_up_the_run(tmp_path):
         assert doc["run"]["provider_status"]["OnTheSnow"].startswith("0/")
 
 
+def test_used_up_open_meteo_quota_ends_the_run_with_exit_3(tmp_path):
+    """The whole fetcher against Open-Meteo's recorded daily-limit answer. It used to wait
+    60 s between five tries of every batch until the 22-minute budget was gone, exit 2, and
+    the workflow then did it all again. Now: one Open-Meteo request, no file, exit code 3
+    (which the workflow does not retry)."""
+    rules = [{"host": "onthesnow", "mode": "status", "code": 404},
+             {"host": r"wcc\.sc", "path": "/stations", "mode": "replay", "body": fixture_bytes("awdb_stations.json")},
+             {"host": r"wcc\.sc", "path": "/data", "mode": "replay", "body": fixture_bytes("awdb_daily.json")},
+             {"host": "open-meteo", "mode": "status", "code": 429,
+              "body": fixture_bytes("om_error_daily_limit.json")}]
+    p, el, log, doc = _run_main(tmp_path, "Vail,Alta", rules, budget_s=300, reserve_s=200)
+    om = [e for e in log if "open-meteo" in e.get("host", "")]
+    assert len(om) == 1, p.stderr[-2000:]
+    assert p.returncode == 3, p.stderr[-2000:]
+    assert doc is None and el < 60
+    assert "Open-Meteo's daily request limit is used up; the remaining Open-Meteo calls were skipped" in p.stderr
+    assert "file NOT written" in p.stderr
+
+
 def test_report_site_down_stops_after_four_pages(run_provider, resorts_by_name):
     """Four pages in a row lost to connection errors mark the site down; the rest are
     skipped with a note instead of each waiting out its own timeouts."""

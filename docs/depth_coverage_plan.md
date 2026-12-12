@@ -448,3 +448,99 @@ Only `open is false` changes anything. `open: null` behaves exactly as today (ru
 4. Powder view: a resort with `open` false is excluded from both the fallen-snow and forecast lists for any day before `reopens`. Its reason shows in the debug panel as "closed" like the other gate reasons.
 5. Ground line: unchanged. Depth and fallen snow are facts and stay visible for a closed resort.
 6. Footer sources: "Open/closed status: OnTheSnow" once, when at least one resort has a non-null `open`.
+
+---
+
+## 8. Canada: Quebec climate network (new provider `RSCQ`) and BC snow stations (new provider `BCRFC`)
+
+Added 11 Dec 2026 with the Canadian roster (211 areas in `scripts/resorts_canada.py`). Both feeds were requested for real that day, need no key, and carry an open licence. Section 0 applies unchanged: 15 km, 300 m below the base to 300 m above the top, 0 to 600 cm, config order decides priority, a stale reading stays in the row but is not used.
+
+### 8.1 Result
+
+35 of the 211 Canadian areas now have a station configured (23 in Quebec, 11 in British Columbia, 1 in Ontario), 40 station rows in all. 19 of the 35 have no OnTheSnow page, so the station is their only depth source; areas with any depth source go from 54 to 73. When the feeds were recorded at 18:48 UTC on 11 Dec, all 40 rows returned a depth less than 6 hours old, and 18 of the 35 first-choice stations read more than 0 cm.
+
+Canada's depth chain is the same as the USA's: OnTheSnow report first, then the station. So a station becomes the published depth only where the resort report has no base or mid-mountain figure (Whistler Blackcomb and SilverStar report a summit depth only). The station row is always published with its own elevation and distance.
+
+Two cautions that the numbers do not show:
+
+- Many Quebec stations are village or valley stations well below the slopes (Le Massif's nearest station is at 8 m beside the river, so its station at 464 m is ranked first). They pass the rule because these hills have low bases, and the label says the elevation, but a 0 cm reading there says little about the pistes. When the headline depth comes from a station below the base, the resort's notes say so with the height difference, and the dashboard's depth line reads "below base" once the station is more than 150 m under it (Mont Sutton, Val-d'Irène). Whether such a station should be the headline depth at all is the owner's call.
+- Whistler's only qualifying station is Callaghan Creek, 10.9 km away in the next valley at 1,017 m.
+
+### 8.2 Quebec: Réseau de surveillance du climat du Québec (RSCQ)
+
+- **Request (one per run):** `https://stqc380donopppdtce01.blob.core.windows.net/donnees-ouvertes/Climat/Observations/Recentes/Horaire/CSV/Horaire_GROUPER_24h.csv` (1.2 MB). CSV with a UTF-8 byte-order mark; one row per station per hour for the last 25 hours; every row carries `NO_STATION`, `NOM_STATION`, `LATITUDE`, `LONGITUDE`, `ALTITUDE`, so no separate station list is needed.
+- **Depth:** `NESOL`, cm (sonic sensor, mean of the last minute of the hour). Used only when `NESOL_CS` is `1`. The only other code seen is `5` (7 of 3,210 values on 11 Dec); its meaning is not in the published field list, so those values are not used.
+- **Time:** `DATE_RECUEILLIE` has no offset. It is Eastern Standard Time (UTC−5) all year; the fetcher adds 5 hours. A reading that would land more than 15 minutes after the run started is dropped with a run warning, which is how a change of clock in the file would show up.
+- **Lag and age limit:** rebuilt 20 minutes past each hour; limit 6 h.
+- **Depth change:** the file holds 25 hours, so only the 24-hour change exists. 48 and 72 h stay null. The 30-day file would give them but is 35 MB a request.
+- **Licence:** CC BY 4.0, credit the Quebec environment ministry (MELCCFP). Catalogue page: `donneesquebec.ca/recherche/dataset/rscq-donnees-meteorologiques-horaires-recentes`.
+
+### 8.3 British Columbia: River Forecast Centre automated snow weather stations (BCRFC)
+
+- **Requests (two per run):** `https://www.env.gov.bc.ca/wsd/data_searches/snow/asws/data/SD.csv` (950 KB on 11 Dec, the whole season since 1 Oct, so it grows) and the station list from the BC map service (`openmaps.gov.bc.ca`, layer `WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP`, GeoJSON, 77 KB) for name, coordinates and elevation, joined on `LOCATION_ID`.
+- **Depth:** wide CSV. First column `DATE(UTC)` like `2026-12-11 17:00`; one column per station headed `<id> <name>` (`3A30P Mount Strachan`); the cell is depth in cm; an empty cell is no reading. There is no quality flag, so the Meteocat spike rule applies: a reading more than 20 cm from the median of the station's readings within ±2 hours is dropped (never replaced) and the resort gets a note.
+- **Time:** UTC, hourly, published unchanged.
+- **Lag and age limit:** file rebuilt hourly; stations post one to three hours behind; limit 6 h.
+- **Depth change:** 24, 48 and 72 h from the reading at that hour, within 1 hour, as for the other hourly feeds. The fetcher reads the last 80 hours of the file.
+- **Licence:** Open Government Licence – British Columbia. The sources entry carries the required wording ("Contains information licensed under the Open Government Licence – British Columbia").
+
+### 8.4 Station mappings
+
+Computed 11 Dec 2026 against the roster points (main base area) with the fetcher's own distance and elevation rule: every station that had reported a depth in the last 6 hours, at most 3 per resort. Stations between the resort's base and top come first, then the others, nearest first within each group, so a valley station below the base is never the headline depth while a station on the mountain has a fresh reading (Fernie and Le Massif are the two resorts where this changes the order). Ids and names are the feed's own.
+
+| Resort | Province | Base / top (m) | Station | Distance | Elevation | Reading 11 Dec |
+|---|---|---|---|---|---|---|
+| Whistler Blackcomb | British Columbia | 653 / 2284 | BCRFC Callaghan Creek (`3A20P`) | 10.9 km | 1,017 m | 16 cm, 17:00 UTC |
+| Fernie | British Columbia | 1052 / 2134 | BCRFC Morrissey Ridge (`2C09Q`) | 8.3 km | 1,860 m | 43 cm, 18:00 UTC |
+|  |  |  | BCRFC Fernie (`2C21P`) | 3 km | 988 m | 2.5 cm, 18:00 UTC |
+| SilverStar | British Columbia | 1155 / 1915 | BCRFC Silver Star Mountain (`2F10P`) | 1.3 km | 1,840 m | 68 cm, 18:00 UTC |
+| Powder King | British Columbia | 935 / 1575 | BCRFC Pine Pass (`4A02P`) | 2 km | 1,400 m | 131 cm, 17:00 UTC |
+| Cypress Mountain | British Columbia | 824 / 1440 | BCRFC Mount Strachan (`3A30P`) | 1.2 km | 1,215 m | 26.5 cm, 17:00 UTC |
+|  |  |  | BCRFC Palisade Lake (`3A09P`) | 13.9 km | 900 m | 1.7 cm, 17:00 UTC |
+| Manning Park | British Columbia | 1357 / 1789 | BCRFC Blackwall Peak (`2G03P`) | 10.9 km | 1,940 m | 83 cm, 17:00 UTC |
+| Grouse Mountain | British Columbia | 872 / 1231 | BCRFC Mount Strachan (`3A30P`) | 8.3 km | 1,215 m | 26.5 cm, 17:00 UTC |
+|  |  |  | BCRFC Palisade Lake (`3A09P`) | 9.1 km | 900 m | 1.7 cm, 17:00 UTC |
+| Sasquatch Mountain | British Columbia | 980 / 1317 | BCRFC Dickson Lake (`1D16P`) | 12.1 km | 1,155 m | 31 cm, 17:00 UTC |
+| Mt Seymour | British Columbia | 935 / 1265 | BCRFC Palisade Lake (`3A09P`) | 12 km | 900 m | 1.7 cm, 17:00 UTC |
+| Clearwater Ski Hill | British Columbia | 418 / 720 | BCRFC Clearwater Hub (`1E15P`) | 4.8 km | 440 m | 0 cm, 16:00 UTC |
+| Mount Timothy | British Columbia | 1370 / 1654 | BCRFC Mount Timothy (`1C17P`) | 1.3 km | 1,630 m | 28 cm, 17:00 UTC |
+| Tri-Town Ski Village | Ontario | 238 / 337 | RSCQ Ville-Marie (`7088760`) | 7.4 km | 192 m | 6.1 cm, 18:00 UTC |
+| Le Massif | Quebec | 36 / 806 | RSCQ Saint-Cassien-des-Caps (forêt) (`70469C1`) | 10.3 km | 464 m | 6.8 cm, 18:00 UTC |
+|  |  |  | RSCQ Petite-Rivière-Saint-François (`7046004`) | 4.4 km | 8 m | 0 cm, 18:00 UTC |
+| Mont Sutton | Quebec | 400 / 860 | RSCQ Sutton (`7028292`) | 8.4 km | 211 m | 0 cm, 18:00 UTC |
+| Val-d'Irène | Quebec | 444 / 685 | RSCQ Amqui-2 (`7050141`) | 10.6 km | 181 m | 13 cm, 18:00 UTC |
+| Mont Lac-Vert | Quebec | 160 / 400 | RSCQ Lac-Sainte-Croix (`7063690`) | 12.9 km | 157 m | 0 cm, 18:00 UTC |
+| Mont Miller | Quebec | 549 / 788 | RSCQ Murdochville (`7055382`) | 5.5 km | 495 m | 19.1 cm, 18:00 UTC |
+| Sommet Saint-Sauveur | Quebec | 203 / 416 | RSCQ Saint-Jérôme (`7037400`) | 12.2 km | 164 m | 0 cm, 18:00 UTC |
+| Mont Blanc | Quebec | 333 / 543 | RSCQ Saint-Faustin-Lac-Carré (`7032362`) | 8.2 km | 411 m | 1.9 cm, 18:00 UTC |
+| Petit Chic-Chocs | Quebec | 27 / 230 | RSCQ Sainte-Anne-des-Monts (`7056850`) | 13.1 km | 15 m | 0 cm, 18:00 UTC |
+| Sommet Edelweiss | Quebec | 150 / 350 | RSCQ Parc de la Gatineau - La-Pêche (`7034085`) | 13.2 km | 206 m | 0 cm, 18:00 UTC |
+| Sommet Olympia | Quebec | 240 / 440 | RSCQ Saint-Hippolyte (`7037310`) | 12.2 km | 366 m | 0 cm, 18:00 UTC |
+|  |  |  | RSCQ Saint-Jérôme (`7037400`) | 13.7 km | 164 m | 0 cm, 18:00 UTC |
+| Mont Biencourt | Quebec | 260 / 445 | RSCQ Duchenier (`7052200`) | 13.9 km | 350 m | 1.1 cm, 17:00 UTC |
+| Ski Chantecler | Quebec | 275 / 459 | RSCQ Saint-Hippolyte (`7037310`) | 13.1 km | 366 m | 0 cm, 18:00 UTC |
+| Mont Cascades | Quebec | 140 / 305 | RSCQ Parc de la Gatineau - La-Pêche (`7034085`) | 13.6 km | 206 m | 0 cm, 18:00 UTC |
+| Mont Habitant | Quebec | 206 / 370 | RSCQ Saint-Jérôme (`7037400`) | 13.4 km | 164 m | 0 cm, 18:00 UTC |
+| Sommet Gabriel | Quebec | 182 / 342 | RSCQ Saint-Hippolyte (`7037310`) | 13.4 km | 366 m | 0 cm, 18:00 UTC |
+| Centre de plein air de la Haute-Gaspésie | Quebec | 60 / 210 | RSCQ Sainte-Anne-des-Monts (`7056850`) | 2.9 km | 15 m | 0 cm, 18:00 UTC |
+| Ski La Tuque | Quebec | 169 / 318 | RSCQ La Tuque (`7074240`) | 2.6 km | 177 m | 0 cm, 18:00 UTC |
+| Mont Avalanche | Quebec | 380 / 510 | RSCQ Saint-Faustin-Lac-Carré (`7032362`) | 12.7 km | 411 m | 1.9 cm, 18:00 UTC |
+| Vorlage | Quebec | 110 / 240 | RSCQ Parc de la Gatineau - La-Pêche (`7034085`) | 6.8 km | 206 m | 0 cm, 18:00 UTC |
+| Ski Montcalm | Quebec | 212 / 325 | RSCQ Saint-Hippolyte (`7037310`) | 15 km | 366 m | 0 cm, 18:00 UTC |
+| Petit Chamonix | Quebec | 50 / 152 | RSCQ Saint-Alexis-de-Matapédia (`7056814`) | 8.1 km | 297 m | 0.1 cm, 18:00 UTC |
+| Mont Fortin | Quebec | 31 / 123 | RSCQ Saguenay - Portage-des-Roches (`7066750`) | 14.7 km | 146 m | 0 cm, 18:00 UTC |
+| Tobo-Ski | Quebec | 211 / 278 | RSCQ Saint-Prime (`7067658`) | 6.6 km | 110 m | 0 cm, 18:00 UTC |
+
+The assignment is a snapshot: a station that was silent or reading below 0 on 11 Dec was not considered. Re-run it mid-season.
+
+### 8.5 Open decisions (not built)
+
+Three more feeds returned measured depth on 11 Dec but were left out because the right to use them is not clear. The counts below come from the first coverage pass, which used rough resort positions and an earlier list of 130 areas with 150 m or more of vertical; they show the size of each gain and have not been recomputed against the final roster.
+
+| Feed | Why it waits | What it would add |
+|---|---|---|
+| Environment Canada GeoMet API (`swob-realtime`, hourly, all of Canada) | `api.weather.gc.ca/robots.txt` disallows `/collections/*/items` for every user agent, while the usage policy invites programmatic use. This project has turned down sources over robots rules before, so the owner must decide. | The largest gain: about 24 areas on its own, and the only feed for Alberta's towns, Ontario, the Atlantic provinces and Yukon (Mt Norquay, Le Massif at 722 m, Mount Sima, Mont Farlagne, Poley Mountain). Its daily collection adds hand-measured resort stations (Whistler Roundhouse at 1,835 m, Silver Star Lodge, Mont-Sainte-Anne), one to two days old. Licence is open with credit. |
+| Avalanche Canada weather stations | No licence is stated and the site terms forbid copying without written consent; most stations belong to BC's transportation ministry or Parks Canada. Needs an email to Avalanche Canada. | About 7 areas no other feed covers, most with slope-side stations: Banff Sunshine, Fortress, Whitewater, Red Mountain, Apex, Panorama, Shames. One request per station. |
+| Alberta river basins snow stations (`rivers.alberta.ca`) | Crown copyright with no open licence, and the feed has no station elevations, so the elevation rule cannot be applied from the feed. | Castle Mountain, plus slope-side stations at Lake Louise (Pika Run) and Banff Sunshine. |
+
+One rule choice also costs readings: bare-ground sensors often report −1 or −2 cm, and the fetcher rejects anything below 0 instead of clamping it, because clamping would change a value. A station that reads −1 cm publishes its last reading at or above 0, with that reading's own time, or nothing once that is over 6 hours old.

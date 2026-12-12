@@ -173,7 +173,8 @@ def test_mid_is_rounded_mean_of_real_heights(f):
 
 def test_om_units_requested_explicitly(f):
     """Amounts are never converted in the fetcher, so the request must pin the units."""
-    url = f._om_url("hourly", [40.0], [-111.0], [2600])
-    for part in ("wind_speed_unit=kmh", "precipitation_unit=mm", "temperature_unit=celsius"):
-        assert part in url
-    assert "elevation=2600" in url
+    for kind, _ in f.OM_FORECAST_CALLS:
+        url = f._om_url(kind, [40.0], [-111.0], [2600])
+        for part in ("wind_speed_unit=kmh", "precipitation_unit=mm", "temperature_unit=celsius"):
+            assert part in url, kind
+        assert "elevation=2600" in url

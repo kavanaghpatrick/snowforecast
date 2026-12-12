@@ -5,13 +5,16 @@ Writes data/forecasts_v2.json as described in docs/dashboard_v2_redesign_spec.md
 sections 1 and 2.
 
 Sources:
-- Open-Meteo /v1/forecast (best_match model): daily, hourly and current values at
-  base, mid and summit elevation, plus a per-model daily snowfall comparison.
+- Open-Meteo /v1/forecast (best_match model): daily and hourly values at base, mid
+  and summit elevation (only the variables a page shows or a derived field reads),
+  plus a per-model daily snowfall comparison.
 - Measured snow depth and new snow: SNOTEL (USDA NRCS AWDB REST API), GeoSphere
   Austria TAWES, Land Tirol (LWD/HD), WSL SLF (IMIS and study plots), JMA AMeDAS,
-  Météo-France hourly files (data.gouv.fr), Meteocat XEMA, and AEMET OpenData
-  when AEMET_API_KEY is set. See docs/depth_coverage_plan.md.
+  Météo-France hourly files (data.gouv.fr), Meteocat XEMA, AEMET OpenData
+  when AEMET_API_KEY is set, Quebec's climate network (RSCQ) and the BC River
+  Forecast Centre snow stations. See docs/depth_coverage_plan.md.
 - Resort reports: OnTheSnow (RSC payload), tenki.jp (strict pattern only).
+- Resorts: USA, Canada (scripts/resorts_canada.py), Austria, Switzerland, Japan, France, Spain.
 
 Hard rule: no value is ever estimated or filled. A missing input yields null.
 
@@ -50,6 +53,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import resorts_canada  # noqa: E402
 import validate_forecasts_v2  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -96,7 +100,16 @@ MAX_STATION_DISTANCE_KM = 15.0
 STATION_ELEV_BELOW_BASE_M = 300   # station may sit at most 300 m below the resort base
 STATION_ELEV_ABOVE_TOP_M = 300    # and at most 300 m above the summit (base + 1500 if summit unknown)
 MAX_REPORT_DEPTH_CM = 600.0
-STATION_PROVIDERS = ("SNOTEL", "GeoSphere", "SLF", "JMA", "Meteo-France", "Meteocat", "Tirol", "AEMET")
+# A resort with less lift-served vertical than this gets ONE forecast point (at its base
+# elevation) instead of base, mid and summit: over under 300 m the three points differ by
+# about 2 C and little else (the elevation asked for moves the temperature, and with it
+# the rain/snow split, and can change the grid cell Open-Meteo picks), and they triple the
+# forecast cost. No resort outside Canada is this small (the least is 484 m).
+SMALL_HILL_VERTICAL_M = 300
+SINGLE_POINT_NOTE = ("Small hill ({vertical} m of vertical): one forecast point at the base elevation "
+                     "stands for the whole hill, with no separate mid-mountain or summit forecast")
+STATION_PROVIDERS = ("SNOTEL", "GeoSphere", "SLF", "JMA", "Meteo-France", "Meteocat", "Tirol", "AEMET",
+                     "RSCQ", "BCRFC")
 
 # Max age of a station reading before it stops counting as current depth or
 # recent snow (plan 0.4): each source's update cycle with one missed update.
@@ -112,6 +125,8 @@ STATION_MAX_AGE_H = {
     "SLF:study_plot": 36,
     "SNOTEL": 48,          # date only: the reading's date may be at most 2 days before the run date
     "AEMET": 6,
+    "RSCQ": 6,             # hourly file, rebuilt 20 minutes past each hour
+    "BCRFC": 6,            # hourly file, readings one to three hours behind
 }
 
 API_UA = "snowforecast/3 (+https://github.com/kavanaghpatrick/snowforecast)"
@@ -166,6 +181,58 @@ US_SKI_AREAS = [
     ]),
     ("Kirkwood", 38.6848, -120.0655, "California", 2377, [
         ("1067:CA:SNTL", "Carson Pass", 1.0),  # 5.6 km, 2,548 m
+    ]),
+    # Lake Tahoe (added 11 Dec 2026; points, heights and stations checked against the resort
+    # sites, OpenStreetMap lift ends and the AWDB stations endpoint). Stations inside the
+    # base-to-top range come first, then nearest first, the same order Canada uses.
+    ("Northstar", 39.27415, -120.1197, "California", 1929, [
+        ("834:CA:SNTL", "Truckee #2", 1.0),  # 6.3 km, 1,981 m
+        ("809:CA:SNTL", "Tahoe City Cross", 1.0),  # 11.8 km, 2,060 m
+    ]),
+    ("Sugar Bowl", 39.30497, -120.33254, "California", 2098, [
+        ("428:CA:SNTL", "Css Lab", 1.0),  # 3.8 km, 2,100 m
+        ("541:CA:SNTL", "Independence Lake", 1.0),  # 13.7 km, 2,542 m
+        ("834:CA:SNTL", "Truckee #2", 1.0),  # 12.8 km, 1,981 m
+    ]),
+    ("Mt. Rose", 39.32668, -119.88508, "Nevada", 2518, [
+        ("652:NV:SNTL", "Mt Rose Ski Area", 1.0),  # 1.5 km, 2,685 m
+    ]),
+    ("Sierra-at-Tahoe", 38.80058, -120.07903, "California", 2024, [
+        ("463:CA:SNTL", "Echo Peak", 1.0),  # 5.4 km, 2,332 m
+        ("508:CA:SNTL", "Hagans Meadow", 1.0),  # 13.5 km, 2,359 m
+        ("1067:CA:SNTL", "Carson Pass", 1.0),  # 13.7 km, 2,548 m
+    ]),
+    ("Diamond Peak", 39.2534, -119.92339, "Nevada", 2042, [
+        ("615:NV:SNTL", "Marlette Lake", 1.0),  # 10.2 km, 2,396 m
+        ("1242:NV:SNTL", "Little Valley", 1.0),  # 4.0 km, 1,981 m
+        ("652:NV:SNTL", "Mt Rose Ski Area", 1.0),  # 7.4 km, 2,685 m
+    ]),
+    ("Homewood", 39.08452, -120.16128, "California", 1899, [
+        ("848:CA:SNTL", "Ward Creek #3", 1.0),  # 7.5 km, 2,057 m
+        ("809:CA:SNTL", "Tahoe City Cross", 1.0),  # 9.7 km, 2,060 m
+        ("724:CA:SNTL", "Rubicon #2", 1.0),  # 9.8 km, 2,304 m
+    ]),
+    ("Boreal", 39.33595, -120.34944, "California", 2195, [
+        ("428:CA:SNTL", "Css Lab", 1.0),  # 2.0 km, 2,100 m
+        ("541:CA:SNTL", "Independence Lake", 1.0),  # 10.6 km, 2,542 m
+        ("539:CA:SNTL", "Independence Camp", 1.0),  # 13.8 km, 2,124 m
+    ]),
+    ("Soda Springs", 39.32188, -120.38256, "California", 2042, [
+        ("428:CA:SNTL", "Css Lab", 1.0),  # 1.3 km, 2,100 m
+    ]),
+    ("Tahoe Donner", 39.35379, -120.25936, "California", 2057, [
+        ("428:CA:SNTL", "Css Lab", 1.0),  # 9.9 km, 2,100 m
+        ("539:CA:SNTL", "Independence Camp", 1.0),  # 11.4 km, 2,124 m
+        ("834:CA:SNTL", "Truckee #2", 1.0),  # 8.8 km, 1,981 m
+    ]),
+    ("Donner Ski Ranch", 39.31819, -120.33067, "California", 2143, [
+        ("428:CA:SNTL", "Css Lab", 1.0),  # 3.3 km, 2,100 m
+        ("541:CA:SNTL", "Independence Lake", 1.0),  # 12.2 km, 2,542 m
+        ("834:CA:SNTL", "Truckee #2", 1.0),  # 12.8 km, 1,981 m
+    ]),
+    ("Granlibakken", 39.15459, -120.15442, "California", 1934, [
+        ("809:CA:SNTL", "Tahoe City Cross", 1.0),  # 1.9 km, 2,060 m
+        ("848:CA:SNTL", "Ward Creek #3", 1.0),  # 5.9 km, 2,057 m
     ]),
     # Colorado
     ("Vail", 39.6403, -106.3742, "Colorado", 2454, [
@@ -483,6 +550,28 @@ RESORT_ELEVATIONS = {
     "Heavenly": (1906, 3068, "en.wikipedia.org (base 1,906 m, lift-served top 3,068 m)"),
     # https://news.vailresorts.com/mountain/kirkwood/fact-sheet/
     "Kirkwood": (2377, 2987, "news.vailresorts.com (base 2,377 m, lift-served top 2,987 m)"),
+    # https://www.northstarcalifornia.com/the-mountain/about-the-mountain/mountain-info.aspx
+    "Northstar": (1929, 2624, "northstarcalifornia.com (base 1,929 m, lift-served top 2,624 m)"),
+    # https://www.sugarbowl.com/stats
+    "Sugar Bowl": (2098, 2555, "sugarbowl.com (base 2,098 m, lift-served top 2,555 m)"),
+    # https://skirose.com/mountain-information/
+    "Mt. Rose": (2518, 2957, "skirose.com (base 2,518 m, lift-served top 2,957 m)"),
+    # https://sierraattahoe.com/maps-and-stats/
+    "Sierra-at-Tahoe": (2024, 2698, "sierraattahoe.com (base 2,024 m, lift-served top 2,698 m)"),
+    # https://www.diamondpeak.com/the-mountain/trail-map/
+    "Diamond Peak": (2042, 2603, "diamondpeak.com (base 2,042 m, lift-served top 2,603 m)"),
+    # https://skihomewood.com/trailmap/
+    "Homewood": (1899, 2402, "skihomewood.com (base 1,899 m, lift-served top 2,402 m)"),
+    # https://en.wikipedia.org/wiki/Boreal_Mountain_Resort
+    "Boreal": (2195, 2347, "en.wikipedia.org (base 2,195 m, lift-served top 2,347 m)"),
+    # https://en.wikipedia.org/wiki/Soda_Springs_Mountain_Resort
+    "Soda Springs": (2042, 2241, "en.wikipedia.org (base 2,042 m, lift-served top 2,241 m)"),
+    # https://en.wikipedia.org/wiki/List_of_Lake_Tahoe_ski_resorts
+    "Tahoe Donner": (2057, 2240, "en.wikipedia.org (base 2,057 m, lift-served top 2,240 m)"),
+    # https://en.wikipedia.org/wiki/Donner_Ski_Ranch
+    "Donner Ski Ranch": (2143, 2372, "en.wikipedia.org (base 2,143 m, lift-served top 2,372 m)"),
+    # https://www.skiresort.com/en/ski-resort/granlibakken/
+    "Granlibakken": (1934, 2007, "skiresort.com (base 1,934 m, lift-served top 2,007 m)"),
     # https://en.wikipedia.org/wiki/Vail_Ski_Resort
     "Vail": (2454, 3527, "en.wikipedia.org (base 2,454 m, lift-served top 3,527 m)"),
     # https://en.wikipedia.org/wiki/Breckenridge_Ski_Resort
@@ -641,6 +730,16 @@ ONTHESNOW_URLS = {
     "Palisades Tahoe": _OTS + "california/palisades-tahoe/skireport",
     "Heavenly": _OTS + "california/heavenly-mountain-resort/skireport",
     "Kirkwood": _OTS + "california/kirkwood/skireport",
+    "Northstar": _OTS + "california/northstar-california/skireport",
+    "Sugar Bowl": _OTS + "california/sugar-bowl-resort/skireport",
+    "Mt. Rose": _OTS + "nevada/mt-rose-ski-tahoe/skireport",
+    "Sierra-at-Tahoe": _OTS + "california/sierra-at-tahoe/skireport",
+    "Diamond Peak": _OTS + "nevada/diamond-peak/skireport",
+    "Homewood": _OTS + "california/homewood-mountain-resort/skireport",
+    "Boreal": _OTS + "california/boreal/skireport",
+    "Soda Springs": _OTS + "california/soda-springs/skireport",
+    "Tahoe Donner": _OTS + "california/tahoe-donner/skireport",
+    "Donner Ski Ranch": _OTS + "california/donner-ski-ranch/skireport",
     "Vail": _OTS + "colorado/vail/skireport",
     "Breckenridge": _OTS + "colorado/breckenridge/skireport",
     "Aspen Snowmass": _OTS + "colorado/aspen-snowmass/skireport",
@@ -694,6 +793,16 @@ ONTHESNOW_URLS = {
     "Espot Esquí": _OTS_UK + "pirineo-catalan/espot-esqui/skireport",
     "Sierra Nevada": _OTS_UK + "sistema-penibetico/sierra-nevada/skireport",
 }
+
+# Canada: the roster, its elevations and its OnTheSnow pages live in scripts/resorts_canada.py
+# (one source of truth) and are merged here so every lookup by name works as for the others.
+RESORT_ELEVATIONS.update({a[0]: (a[4], a[5], a[6]) for a in resorts_canada.CANADA_SKI_AREAS})
+ONTHESNOW_URLS.update({a[0]: a[7] for a in resorts_canada.CANADA_SKI_AREAS if a[7]})
+# Canadian resorts with no entry in resorts_canada.CANADA_STATIONS: why the depth can be empty.
+CANADA_NO_STATION_NOTE = ("No snow station is configured for this resort; "
+                          "depth is shown only when the resort report gives one")
+CANADA_NO_DEPTH_SOURCE_NOTE = ("No snow station or resort report is configured for this resort, "
+                               "so there is no snow depth")
 
 ONTHESNOW_REMOVED_NOTE = {
     "Happo-One": "OnTheSnow has no page for Happo-One (404); Hakuba Valley's report is not reused",
@@ -796,13 +905,37 @@ def strict_sum(values):
 # =============================================================================
 
 
+def _header_float(headers, name):
+    try:
+        v = float(headers.get(name))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return v if math.isfinite(v) else None
+
+
 class HttpCounter:
-    """Request and retry counts. Locked, because the fetch chains run in threads."""
+    """Request and retry counts, and what the server's own rate-limit headers say.
+    Locked, because the fetch chains run in threads.
+
+    weighted is the sum of X-RateLimit-Cost over the answers that carried it (None until
+    one did). remaining is the latest X-RateLimit-Remaining with the window it belongs to
+    (X-RateLimit-Window, seconds): Open-Meteo reports the tightest of its minute, hour and
+    day windows, so remaining only speaks for that one window. last_cost is the cost
+    header of the latest answer, or None when that answer had none. Nothing here is ever
+    worked out by the fetcher: a missing header stays None."""
 
     def __init__(self):
-        self.requests = 0
-        self.retries = 0
         self._lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        with self._lock:
+            self.requests = 0
+            self.retries = 0
+            self.weighted = None
+            self.remaining = None
+            self.remaining_window_s = None
+            self.last_cost = None
 
     def count(self, retry):
         with self._lock:
@@ -810,14 +943,42 @@ class HttpCounter:
             if retry:
                 self.retries += 1
 
+    def note_headers(self, headers):
+        """Record the rate-limit headers of one answer (a success or an HTTP error)."""
+        cost = _header_float(headers, "X-RateLimit-Cost")
+        remaining = _header_float(headers, "X-RateLimit-Remaining")
+        with self._lock:
+            self.last_cost = cost
+            if cost is not None:
+                self.weighted = (self.weighted or 0.0) + cost
+            if remaining is not None:
+                self.remaining = remaining
+                self.remaining_window_s = _header_float(headers, "X-RateLimit-Window")
+
 
 OM_COUNTER = HttpCounter()
 OTHER_COUNTER = HttpCounter()
 
-# Time budget. The workflow kills the job at 25 minutes and then nothing is written, so the
-# fetcher stops itself first. RUN_BUDGET_S covers the whole run; the measured-source and
-# resort-report phases must leave OM_RESERVE_S of it for Open-Meteo. Raise
-# FETCH_RUN_BUDGET_S together with the workflow's timeout-minutes (resort expansion plans).
+# Time budget. The workflow kills the job at 50 minutes (refresh_v2.yml) and then nothing is
+# written, so the fetcher stops itself first. RUN_BUDGET_S covers the whole run; the
+# measured-source and resort-report phases must leave OM_RESERVE_S of it for Open-Meteo.
+# The workflow allows two attempts: 2 x 22 min + the 60 s wait = 45 min, which leaves 5 min
+# for setup, assembling and writing after the budget ends, and the commit. So raise
+# FETCH_RUN_BUDGET_S only together with the workflow's timeout-minutes.
+#
+# Checked for 308 resorts (86 + 11 Lake Tahoe + 211 Canadian, 161 of them one-point small
+# hills), 11 Dec 2026:
+# - Report pages: 124 OnTheSnow pages (60 + 10 + 54) at 1.1 s spacing = about 136 s, plus up to
+#   6 tenki.jp pages, against the 12 min (22 - 10) the report phase may use.
+# - Open-Meteo, 30 resorts a request (OM_FORECAST_CALLS): 5 + 5 + 5 daily requests for the
+#   three-point resorts, 6 for the small hills, 5 hourly_core, 11 hourly_top, 1 check and
+#   13 model requests = 51. At about 3 s each that is 2.5 min. The run paces itself at 9
+#   weighted calls a second (OM_PACE_PER_S) to stay under the free tier's 600 a minute:
+#   planned_run_cost / 9 of waiting, which is under 4 min for this roster and overlaps the
+#   requests' own time. A hung connection (seen on every sixth request since 8 Dec) costs
+#   the 10 s connect timeout + 8 s backoff instead of 68 s: 9 of them = about 2.5 min.
+#   Total under 9 min of the 22, started at second 0.
+# So neither number needs to change.
 RUN_BUDGET_S = float(os.environ.get("FETCH_RUN_BUDGET_S") or 22 * 60)
 OM_RESERVE_S = float(os.environ.get("FETCH_OM_RESERVE_S") or 10 * 60)
 _RUN_DEADLINE = None     # time.monotonic() value; None means no budget (library use, tests)
@@ -842,6 +1003,7 @@ def time_left():
 # Headers that carry no secret and may follow a redirect to another host.
 _PORTABLE_HEADERS = {"user-agent", "accept", "accept-language"}
 _MAX_RETRY_AFTER_S = 300
+RETRY_AFTER_SLACK_S = 2
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -861,6 +1023,63 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
                 if k.lower() not in _PORTABLE_HEADERS:
                     del new.headers[k]
         return new
+
+
+class _ConnectTimeout:
+    """http.client connection that opens (TCP connect, proxy tunnel and TLS handshake) under
+    its own shorter timeout, then puts the caller's timeout back for the request and the
+    answer. A connection that hangs while opening then costs connect_timeout_s, while a
+    slow but live response still gets the full time."""
+
+    def __init__(self, *a, connect_timeout_s=None, **kw):
+        super().__init__(*a, **kw)
+        self._connect_timeout_s = connect_timeout_s
+
+    def connect(self):
+        full, ct = self.timeout, self._connect_timeout_s
+        if ct is None or not isinstance(full, (int, float)) or full <= ct:
+            return super().connect()
+        self.timeout = ct
+        try:
+            super().connect()
+        finally:
+            self.timeout = full
+        self.sock.settimeout(full)
+
+
+class _HTTPConn(_ConnectTimeout, http.client.HTTPConnection):
+    pass
+
+
+class _HTTPSConn(_ConnectTimeout, http.client.HTTPSConnection):
+    pass
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, connect_timeout_s):
+        super().__init__()
+        self._connect_timeout_s = connect_timeout_s
+
+    def http_open(self, req):
+        return self.do_open(_HTTPConn, req, connect_timeout_s=self._connect_timeout_s)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, connect_timeout_s):
+        super().__init__()
+        self._connect_timeout_s = connect_timeout_s
+
+    def https_open(self, req):
+        return self.do_open(_HTTPSConn, req, context=self._context,
+                            connect_timeout_s=self._connect_timeout_s)
+
+
+_KEY_RE = re.compile(r"(apikey=)[^&\s\"')]+", re.IGNORECASE)
+
+
+def _redact(text):
+    """A URL or error text that is safe to log: an apikey parameter's value is never shown."""
+    return _KEY_RE.sub(r"\1***", str(text))
 
 
 def _retry_after_s(e):
@@ -922,19 +1141,29 @@ def _read_body(resp, deadline):
 
 
 def _fetch(url, *, attempts, backoff_s, timeout_s, headers, counter, want_json,
-           wait_on_429=None, want_bytes=False):
+           wait_on_429=None, want_bytes=False, connect_timeout_s=None, give_up_on=None):
     """Fetch a URL with retries. Returns (body, final_url) or (None, error_text).
 
     timeout_s bounds each attempt from connect to the last byte (wall clock), and no
-    attempt or retry wait runs past the run's time budget. 4xx answers other than 408
-    and 429 are not retried. Header values are never logged (AEMET passes its key as a
-    header), and custom headers are dropped on a redirect to another host."""
+    attempt or retry wait runs past the run's time budget. connect_timeout_s, when given,
+    is a shorter limit on opening the connection alone. 4xx answers other than 408
+    and 429 are not retried, and neither is an error whose reason matches give_up_on (a
+    compiled pattern; the reason is then part of the error text). After a 429, wait_on_429
+    (when given) is the wait used if the answer has no Retry-After header; with the header
+    the wait is its value plus RETRY_AFTER_SLACK_S. The answer's rate-limit headers go to
+    the counter. Request header values are never logged (AEMET passes its key as a
+    header), an apikey value in the URL is masked in every log line and error text, and
+    custom headers are dropped on a redirect to another host."""
     if urllib.parse.urlsplit(url or "").scheme not in ("http", "https"):
         return None, "refused non-HTTP URL"
     hdrs = {"User-Agent": API_UA}
     if headers:
         hdrs.update(headers)
-    opener = urllib.request.build_opener(_SafeRedirect)
+    handlers = [_SafeRedirect]
+    if connect_timeout_s is not None:
+        handlers += [_HTTPHandler(connect_timeout_s), _HTTPSHandler(connect_timeout_s)]
+    opener = urllib.request.build_opener(*handlers)
+    shown = _redact(url)
     last_err = None
     for attempt in range(attempts):
         hard = _deadline()
@@ -950,6 +1179,7 @@ def _fetch(url, *, attempts, backoff_s, timeout_s, headers, counter, want_json,
         try:
             req = urllib.request.Request(url, headers=hdrs)
             with opener.open(req, timeout=max(0.05, min(timeout_s, att_deadline - now))) as resp:
+                counter.note_headers(resp.headers)
                 raw = _read_body(resp, att_deadline)
                 final_url = resp.geturl()
             if want_bytes:
@@ -964,40 +1194,49 @@ def _fetch(url, *, attempts, backoff_s, timeout_s, headers, counter, want_json,
         except urllib.error.HTTPError as e:
             last_err = f"HTTP {e.code}"
             got_429 = e.code == 429
+            counter.note_headers(e.headers)
             retry_after = _retry_after_s(e)
+            if got_429 and retry_after is not None:
+                logger.info(f"  HTTP 429 Retry-After: {retry_after:g} s ({shown[:90]})")
             reason = _error_reason(e)
             if reason:
-                logger.info(f"  HTTP {e.code} reason: {reason} ({url[:90]})")
+                logger.info(f"  HTTP {e.code} reason: {_redact(reason)} ({shown[:90]})")
             # A 4xx other than timeout/rate limit is the same on every retry.
             no_retry = 400 <= e.code < 500 and e.code not in (408, 429)
+            if reason and give_up_on is not None and give_up_on.search(reason):
+                last_err += f": {_redact(reason)}"
+                no_retry = True
         except (urllib.error.URLError, TimeoutError, OSError, ValueError,
                 http.client.HTTPException) as e:
-            last_err = f"{type(e).__name__}: {e}"
+            last_err = _redact(f"{type(e).__name__}: {e}")
+            no_retry = give_up_on is not None and bool(give_up_on.search(last_err))
         if no_retry:
             break
         if attempt < attempts - 1:
             wait = backoff_s[min(attempt, len(backoff_s) - 1)] if backoff_s else 0
             if got_429 and wait_on_429 is not None:
-                wait = max(wait, wait_on_429)
-            if retry_after is not None:
+                # A refusal for the rate limit: the server's own Retry-After (plus 2 s of
+                # slack) when it sends one, the caller's fixed wait only when it does not.
+                wait = retry_after + RETRY_AFTER_SLACK_S if retry_after is not None else max(wait, wait_on_429)
+            elif retry_after is not None:
                 wait = max(wait, retry_after)
             hard = _deadline()
             if hard is not None and time.monotonic() + wait >= hard:
                 last_err += "; no time left in the run budget to retry"
                 break
-            logger.info(f"  retry in {wait}s after {last_err} ({url[:90]})")
+            logger.info(f"  retry in {wait}s after {last_err} ({shown[:90]})")
             time.sleep(wait)
     return None, last_err
 
 
 def http_json(url, *, attempts, backoff_s, timeout_s, headers=None, counter=None,
-              wait_on_429=None):
+              wait_on_429=None, connect_timeout_s=None):
     """GET JSON. Returns parsed body, or None on failure (error logged)."""
     body, info = _fetch(url, attempts=attempts, backoff_s=backoff_s, timeout_s=timeout_s,
                         headers=headers, counter=counter or OTHER_COUNTER, want_json=True,
-                        wait_on_429=wait_on_429)
+                        wait_on_429=wait_on_429, connect_timeout_s=connect_timeout_s)
     if body is None:
-        logger.warning(f"Request failed after {attempts} attempt(s): {info} ({url[:120]})")
+        logger.warning(f"Request failed after {attempts} attempt(s): {info} ({_redact(url)[:120]})")
     return body
 
 
@@ -1027,10 +1266,13 @@ def build_resorts():
             raise KeyError(f"RESORT_ELEVATIONS has no entry for {name}")
         base_m, summit_m, note = RESORT_ELEVATIONS[name]
         mid_m = rint((base_m + summit_m) / 2) if summit_m is not None else None
+        small = summit_m is not None and summit_m - base_m < SMALL_HILL_VERTICAL_M
         return {
             "name": name, "id": slugify(name), "country": country, "region": region,
             "lat": lat, "lon": lon,
             "base_m": int(base_m), "summit_m": summit_m, "mid_m": mid_m, "elev_note": note,
+            # small hill: one forecast point at base_m; summit_m stays the real summit
+            "single_point": small,
             # (provider, id, label, station_type) in priority order; the index is the row's _rank
             "station_cfg": [],
             "ots_url": ONTHESNOW_URLS.get(name),
@@ -1043,6 +1285,14 @@ def build_resorts():
         r["station_cfg"] = [("SNOTEL", t[0], t[1], None) for t in stations]
         if not stations:
             r["notes"].append("No SNOTEL station with a verified triplet is configured for this resort")
+        out.append(r)
+    # Canada sits next to the USA: it is the output order, and the model-comparison
+    # batches only merge consecutive resorts of the same model group.
+    for name, lat, lon, province, *_ in resorts_canada.CANADA_SKI_AREAS:
+        r = base(name, lat, lon, province, "Canada")
+        r["station_cfg"] = [tuple(s) for s in resorts_canada.CANADA_STATIONS.get(name, [])]
+        if not r["station_cfg"]:
+            r["notes"].append(CANADA_NO_STATION_NOTE if r["ots_url"] else CANADA_NO_DEPTH_SOURCE_NOTE)
         out.append(r)
     for name, lat, lon, region, _elev, stations in AUSTRIA_SKI_AREAS:
         r = base(name, lat, lon, region, "Austria")
@@ -1076,6 +1326,8 @@ def build_resorts():
             r["notes"].append(TENKI_REMOVED_NOTE[r["name"]])
         if r["summit_m"] is None:
             r["notes"].append("Summit elevation not sourced, summit forecast skipped")
+        if r["single_point"]:
+            r["notes"].append(SINGLE_POINT_NOTE.format(vertical=r["summit_m"] - r["base_m"]))
 
     ids = [r["id"] for r in out]
     if len(ids) != len(set(ids)):
@@ -1107,6 +1359,9 @@ def _provider_down(provider, resorts, warnings, provider_status, warning, why):
 
 def _list_of_dicts(x, nonempty=True):
     return isinstance(x, list) and (bool(x) or not nonempty) and all(isinstance(i, dict) for i in x)
+
+
+SPIKE_CM = 20   # see _drop_spikes
 
 
 def _plausible_depth(v):
@@ -1154,6 +1409,15 @@ def _accept_station(row, resort, warnings):
         logger.warning(f"{resort['name']}: {msg}")
         return False
     return True
+
+
+def _drop_spikes(readings, window):
+    """For feeds with no quality flag: drop a reading more than 20 cm from the median of the
+    station's readings within +-window of it. readings is a sorted list of (datetime, depth_cm).
+    Returns (kept, number dropped); a dropped reading is gone, nothing is put in its place."""
+    kept = [(t, v) for t, v in readings
+            if abs(v - statistics.median([x for u, x in readings if abs(u - t) <= window])) <= SPIKE_CM]
+    return kept, len(readings) - len(kept)
 
 
 def _set_latest(row, t1, v1):
@@ -1767,13 +2031,7 @@ def meteocat_batch(resorts, run_utc, warnings, provider_status):
     # that is more than 20 cm from the median of the station's readings within ±60 min.
     spikes = {}
     for c, rd in readings_by.items():
-        kept = []
-        for t, v in rd:
-            near = [x for u, x in rd if abs(u - t) <= timedelta(minutes=60)]
-            if abs(v - statistics.median(near)) <= 20:
-                kept.append((t, v))
-        spikes[c] = len(rd) - len(kept)
-        readings_by[c] = kept
+        readings_by[c], spikes[c] = _drop_spikes(rd, timedelta(minutes=60))
     meta_by = {m.get("codi_estacio"): m for m in meta if isinstance(m, dict)}
 
     for r, (rank, sid, label, _) in cfgs:
@@ -1930,6 +2188,164 @@ def aemet_batch(resorts, run_utc, warnings, provider_status):
 
 
 # -----------------------------------------------------------------------------
+# Quebec climate network (RSCQ), recent hourly file. Plan section 8. CC BY 4.0.
+# -----------------------------------------------------------------------------
+RSCQ_URL = ("https://stqc380donopppdtce01.blob.core.windows.net/donnees-ouvertes/Climat/Observations/"
+            "Recentes/Horaire/CSV/Horaire_GROUPER_24h.csv")
+# DATE_RECUEILLIE carries no offset. It is Eastern Standard Time (UTC-5) all year, with no
+# daylight saving (plan section 8).
+RSCQ_TZ = timezone(timedelta(hours=-5))
+RSCQ_COLUMNS = ("NO_STATION", "NOM_STATION", "DATE_RECUEILLIE", "NESOL", "NESOL_CS",
+                "LATITUDE", "LONGITUDE", "ALTITUDE")
+
+
+def rscq_batch(resorts, run_utc, warnings, provider_status):
+    """One request: every Quebec station's last 24 hours, with coordinates and altitude on each row."""
+    cfgs = [(r, c) for r in resorts for c in _cfg(r, "RSCQ")]
+    if not cfgs:
+        return
+    text, _ = http_text(RSCQ_URL, attempts=3, backoff_s=[5, 15], timeout_s=90)
+    if text is None:
+        _provider_down("RSCQ", resorts, warnings, provider_status,
+                       "Quebec RSCQ request failed; no Quebec station data this run", "request failed")
+        return
+    try:
+        rows = list(csv.DictReader(io.StringIO(text.lstrip("\ufeff"))))
+    except csv.Error:
+        rows = []
+    if not rows or any(k not in rows[0] for k in RSCQ_COLUMNS):
+        _provider_down("RSCQ", resorts, warnings, provider_status,
+                       "Quebec RSCQ answered with empty or malformed data; no Quebec station data this run",
+                       "RSCQ answered with empty or malformed data")
+        return
+    wanted = {c[1] for _, c in cfgs}
+    meta, readings_by, ahead = {}, {}, 0
+    for x in rows:
+        sid = x["NO_STATION"]
+        if sid not in wanted:
+            continue
+        try:
+            t = datetime.fromisoformat(x["DATE_RECUEILLIE"] or "")
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=RSCQ_TZ)
+        if sid not in meta or t >= meta[sid][0]:
+            meta[sid] = (t, x)
+        # Quality code 1 is the only one seen on good values; anything else is not used.
+        v = _num(x["NESOL"]) if x["NESOL_CS"] == "1" else None
+        if not _plausible_depth(v):
+            continue
+        if t > run_utc + timedelta(minutes=15):
+            ahead += 1     # a reading from the future means the file's clock is not the one assumed
+            continue
+        readings_by.setdefault(sid, []).append((t, v))
+    if ahead:
+        warnings.append(f"RSCQ: {ahead} readings are timed after the run started and were not used "
+                        "(the file's times may no longer be Eastern Standard Time)")
+    for r, (rank, sid, label, _) in cfgs:
+        x = meta.get(sid, (None, None))[1]
+        if x is None or _num(x["LATITUDE"]) is None or _num(x["LONGITUDE"]) is None:
+            msg = f"RSCQ station {sid} ({label}) not in the Quebec file, removed"
+            r["notes"].append(msg)
+            warnings.append(f"{r['name']}: {msg}")
+            continue
+        row = _station_row("RSCQ", sid, x["NOM_STATION"] or label, _num(x["LATITUDE"]), _num(x["LONGITUDE"]),
+                           _num(x["ALTITUDE"]), r, rank)
+        if not _accept_station(row, r, warnings):
+            continue
+        readings = sorted(readings_by.get(sid, []), key=lambda y: y[0])
+        if readings:
+            _set_latest(row, *readings[-1])
+            # The file holds 25 hours, so only the 24-hour change can be found; 48 and 72 stay null.
+            _depth_changes(row, readings, timedelta(hours=1))
+        else:
+            r["notes"].append(f"RSCQ {row['name']} reported no usable snow depth in the last 24 hours")
+        r.setdefault("stations", []).append(row)
+    provider_status["RSCQ"] = "ok"
+
+
+# -----------------------------------------------------------------------------
+# BC River Forecast Centre automated snow weather stations. Plan section 8.
+# Open Government Licence - British Columbia.
+# -----------------------------------------------------------------------------
+BCRFC_DATA_URL = "https://www.env.gov.bc.ca/wsd/data_searches/snow/asws/data/SD.csv"
+BCRFC_STATIONS_URL = ("https://openmaps.gov.bc.ca/geo/pub/WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP/ows"
+                      "?service=WFS&version=2.0.0&request=GetFeature"
+                      "&typeName=pub:WHSE_WATER_MANAGEMENT.SSL_SNOW_ASWS_STNS_SP"
+                      "&outputFormat=application/json&srsName=EPSG:4326")
+
+
+def bcrfc_batch(resorts, run_utc, warnings, provider_status):
+    """Two requests: the season's hourly depth file (one column per station, times in UTC)
+    and the station list that gives each station's name, coordinates and elevation."""
+    cfgs = [(r, c) for r in resorts for c in _cfg(r, "BCRFC")]
+    if not cfgs:
+        return
+    text, _ = http_text(BCRFC_DATA_URL, attempts=3, backoff_s=[5, 15], timeout_s=120)
+    meta = http_json(BCRFC_STATIONS_URL, attempts=3, backoff_s=[5, 15], timeout_s=60) if text is not None else None
+    if text is None or meta is None:
+        _provider_down("BCRFC", resorts, warnings, provider_status,
+                       "BC snow station request failed; no BC station data this run", "request failed")
+        return
+    try:
+        rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+    except csv.Error:
+        rows = []
+    header = [h.strip() for h in rows[0]] if rows else []
+    feats = meta.get("features") if isinstance(meta, dict) else None
+    if len(rows) < 2 or header[:1] != ["DATE(UTC)"] or not _list_of_dicts(feats):
+        _provider_down("BCRFC", resorts, warnings, provider_status,
+                       "BC snow stations answered with empty or malformed data; no BC station data this run",
+                       "BCRFC answered with empty or malformed data")
+        return
+    # Column headings are "<station id> <station name>".
+    col = {h.split(" ", 1)[0]: i for i, h in enumerate(header) if i}
+    wanted = {c[1] for _, c in cfgs}
+    meta_by = {(ft.get("properties") or {}).get("LOCATION_ID"): ft.get("properties") or {} for ft in feats}
+    since, until = run_utc - timedelta(hours=80), run_utc + timedelta(minutes=15)
+    readings_by = {}
+    for rec in rows[1:]:
+        try:
+            t = datetime.strptime(rec[0].strip(), "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        except (ValueError, IndexError):
+            continue
+        if not since <= t <= until:
+            continue
+        for sid in wanted:
+            i = col.get(sid)
+            v = _num(rec[i].strip() or None) if i is not None and i < len(rec) else None   # empty cell: no reading
+            if _plausible_depth(v):
+                readings_by.setdefault(sid, []).append((t, v))
+    for r, (rank, sid, label, _) in cfgs:
+        m = meta_by.get(sid)
+        if sid not in col or m is None or _num(m.get("LATITUDE")) is None or _num(m.get("LONGITUDE")) is None:
+            where = "the BC depth file" if sid not in col else "the BC station list"
+            msg = f"BCRFC station {sid} ({label}) not in {where}, removed"
+            r["notes"].append(msg)
+            warnings.append(f"{r['name']}: {msg}")
+            continue
+        row = _station_row("BCRFC", sid, m.get("LOCATION_NAME") or label, _num(m["LATITUDE"]),
+                           _num(m["LONGITUDE"]), _num(m.get("ELEVATION")), r, rank)
+        if not _accept_station(row, r, warnings):
+            continue
+        # The file is raw hourly sensor output with no quality flag, so the Meteocat rule
+        # applies: a reading more than 20 cm from the median of the station's readings
+        # within +-2 hours (up to five readings) is dropped as a sensor spike.
+        readings, spikes = _drop_spikes(sorted(readings_by.get(sid, []), key=lambda y: y[0]),
+                                        timedelta(hours=2))
+        if spikes:
+            r["notes"].append(f"BCRFC {row['name']}: {spikes} snow-depth readings dropped as sensor spikes")
+        if readings:
+            _set_latest(row, *readings[-1])
+            _depth_changes(row, readings, timedelta(hours=1))
+        else:
+            r["notes"].append(f"BCRFC {row['name']} reported no usable snow depth in the last 80 hours")
+        r.setdefault("stations", []).append(row)
+    provider_status["BCRFC"] = "ok"
+
+
+# -----------------------------------------------------------------------------
 # Staleness (plan 0.4)
 # -----------------------------------------------------------------------------
 
@@ -1976,9 +2392,43 @@ OTS_SNOW_RE = re.compile(r'\\"snow\\":\{(.*?)\}')
 OTS_REPORT_DATE_RE = re.compile(
     r'Last snow report update\\?",\\?"value\\?":\\?"(\d{4}-\d{2}-\d{2})\\?"')
 OTS_MAX_REPORT_AGE_DAYS = 3
-# The resort object carries its own status right after the snow object:
+# The resort object carries its own status after the snow object:
 # openFlag 1 = open, 2 = closed (seen 27 Nov 2026: Tignes 1, Val d'Isere and Meribel 2).
+# It reads ..."snow":{..},"lifts":{..},"runs":{..},"status":{"openFlag":..}, and on pages
+# that name every lift and run (Tremblant, 11 Dec 2026) the status sits 16,000 characters
+# after the snow object, so it is never looked for a fixed distance ahead.
 OTS_STATUS_RE = re.compile(r'\\"status\\":\{\\"openFlag\\":(\d+)(?:,\\"openingDate\\":\\"([0-9-]+)\\")?')
+_OTS_UNESCAPE_RE = re.compile(r"\\(.)", re.DOTALL)
+
+
+def _ots_status(html, pos):
+    """(open flag, opening date) of the resort whose snow object ends at pos; either may be None.
+
+    Reads the keys that follow the snow object in the same resort object one by one, each
+    value parsed whole however long it is, until "status" or the end of the object. Only
+    when that text cannot be parsed (the payload was cut between page chunks) does it
+    fall back to the first status before the next snow object."""
+    text = _OTS_UNESCAPE_RE.sub(r"\1", html[pos:])   # undo the page's string escaping
+    dec = json.JSONDecoder()
+    i = 0
+    try:
+        while text[i] == ",":
+            key, i = dec.raw_decode(text, i + 1)
+            if text[i] != ":":
+                raise ValueError("no value after key")
+            val, i = dec.raw_decode(text, i + 1)
+            if key == "status":
+                flag = val.get("openFlag") if isinstance(val, dict) else None
+                if not isinstance(flag, int) or isinstance(flag, bool):
+                    return None, None
+                opening = val.get("openingDate")
+                return flag, opening if isinstance(opening, str) and re.fullmatch(r"[0-9-]+", opening) else None
+        return None, None   # the resort object ended without a status
+    except (ValueError, IndexError):
+        pass
+    nxt = OTS_SNOW_RE.search(html, pos)
+    st = OTS_STATUS_RE.search(html, pos, nxt.start() if nxt else len(html))
+    return (int(st.group(1)), st.group(2)) if st else (None, None)
 
 
 def parse_onthesnow(html):
@@ -1994,10 +2444,10 @@ def parse_onthesnow(html):
             continue
         if isinstance(obj, dict) and any(k in obj for k in ("base", "middle", "summit")):
             report = obj
-            st = OTS_STATUS_RE.search(html, m.end(), m.end() + 600)
-            if st:
-                report["_open_flag"] = int(st.group(1))
-                report["_opening_date"] = st.group(2)
+            flag, opening = _ots_status(html, m.end())
+            if flag is not None:
+                report["_open_flag"] = flag
+                report["_opening_date"] = opening
             break
     if report is None:
         return None, None
@@ -2289,61 +2739,248 @@ def _report_depth(r):
 # Open-Meteo
 # =============================================================================
 
-# OPEN_METEO_URL lets a run use an equivalent Open-Meteo host (for example
-# previous-runs-api.open-meteo.com, which serves the same current forecast)
-# when this IP's daily quota on the main host is exhausted.
-OM_URL = os.environ.get("OPEN_METEO_URL") or "https://api.open-meteo.com/v1/forecast"
+# OPEN_METEO_URL points the Open-Meteo calls at another address; the tests use it to reach
+# their local server of recorded answers. Open-Meteo's free host is the only one used.
+OM_FREE_URL = "https://api.open-meteo.com/v1/forecast"
+OM_URL = os.environ.get("OPEN_METEO_URL") or OM_FREE_URL
+# Answers that no retry in this run can change: the free host's day and hour limits
+# ("Daily API request limit exceeded. Please try again tomorrow.", "Hourly ... in the next
+# hour."). They stop every further Open-Meteo call of the run (OM_STOPPED says why, in
+# words fit for a resort note). The minute limit is not here: it is waited out.
+OM_QUOTA_RE = re.compile(r"(Daily|Hourly) API request limit exceeded", re.IGNORECASE)
+OM_GIVE_UP_RE = OM_QUOTA_RE
+OM_STOPPED = None
+# Exit code of a run that failed validation after Open-Meteo's request limit ran out: the
+# workflow does not make its second attempt, which could only meet the same refusal.
+EXIT_OM_QUOTA = 3
+# Exit code of a run that did not start: the file is still fresh (FETCH_MIN_AGE_H) or
+# Open-Meteo says too little of the allowance is left for this run. Nothing was fetched
+# beyond the one check request and nothing was written; the workflow treats it as a skip.
+EXIT_NOT_STARTED = 4
+# FETCH_MIN_AGE_H (hours, optional): when set, a run whose output file was updated less
+# than that long ago ends with EXIT_NOT_STARTED before any request. The scheduled workflow
+# sets it, so it can be triggered often and still run only as often as the allowance allows.
+FETCH_MIN_AGE_H = float(os.environ.get("FETCH_MIN_AGE_H") or 0) or None
+# A run starts only when Open-Meteo reports at least this many times its planned cost left.
+OM_START_MARGIN = 1.05
 OM_UNITS = "&wind_speed_unit=kmh&precipitation_unit=mm&temperature_unit=celsius"
-DAILY_VARS = ("snowfall_sum,rain_sum,precipitation_sum,precipitation_hours,precipitation_probability_max,"
-              "temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_gusts_10m_max,"
-              "wind_direction_10m_dominant,weather_code,sunrise,sunset,sunshine_duration,uv_index_max")
-HOURLY_VARS = ("snowfall,rain,precipitation,temperature_2m,apparent_temperature,cloud_cover,"
-               "cloud_cover_low,cloud_cover_mid,visibility,"
-               "wind_speed_10m,wind_gusts_10m,freezing_level_height,snowfall_height,precipitation_probability,"
-               "wind_speed_700hPa,weather_code,is_day")
-# Pressure-level temperatures for the Kuchera snow-to-liquid ratio. Asked once per resort,
-# on the summit point only (a column property of the grid cell, the same for every band),
-# in its own small hourly call so the base and mid calls stay as they were.
+# Only what a page shows or a derived field reads is asked for: Open-Meteo charges by the
+# number of variables (om_weight), so every variable here is charged at every point.
+# Every forecast point gets the 7 core hourly variables and the 5 daily amounts. The rest
+# is asked once per resort, where it is read:
+# - top point (the summit, or a small hill's single point): the cloud, visibility and
+#   700 hPa wind of the lift-hour fields, the pressure-level temperatures, and the daily
+#   weather code and sunshine (bluebird, best ski day);
+# - base point: sunrise and sunset (the lift hours).
+HOURLY_CORE = "snowfall,rain,precipitation,freezing_level_height,snowfall_height,temperature_2m,wind_gusts_10m"
+# Pressure-level temperatures for the Kuchera snow-to-liquid ratio: a column property of
+# the grid cell, the same for every band, so the top point's answer serves all bands
+# (it is kept as plev_summit as well as hourly_<band>).
 PLEV_HEIGHT_M = {"temperature_850hPa": 1457, "temperature_700hPa": 3012,
                  "temperature_600hPa": 4206, "temperature_500hPa": 5574}   # standard atmosphere
 PLEV_VARS = ",".join(PLEV_HEIGHT_M)
-CURRENT_VARS = ("temperature_2m,apparent_temperature,snowfall,weather_code,wind_speed_10m,wind_gusts_10m,"
-                "freezing_level_height,is_day")
-OM_BATCH_RESORTS = 10
+HOURLY_TOP_EXTRA = "cloud_cover,cloud_cover_low,cloud_cover_mid,visibility,wind_speed_700hPa," + PLEV_VARS
+DAILY_AMOUNTS = "snowfall_sum,rain_sum,precipitation_sum,temperature_2m_max,wind_gusts_10m_max"
+DAILY_BASE_EXTRA = "sunrise,sunset"
+DAILY_TOP_EXTRA = "weather_code,sunshine_duration"
+# Forecast days of the daily requests: today and 14 more, the days the file carries
+# (index 0..14). Day 16 is not asked for: it is null in Europe.
+DAILY_FORECAST_DAYS = 15
+# No request carries a current block. Asking for one changed the hourly snowfall and
+# precipitation of the same answer (Alta, 11 Dec 2026: 3.57 cm with it, 2.31 cm without),
+# so the 72-hour headline, read from the hourly request, disagreed with the day rows, read
+# from the daily one. Without it the hours of a day add up to its row. The "now" values
+# it fed were shown on no page; their keys stay in the file, null.
+# Resorts per request. Batching saves round trips, never quota (Open-Meteo counts every
+# point). 30 three-point resorts are at most 60 points in one request (hourly_core: base
+# and mid) and a URL of about 1.8 KB, far inside Open-Meteo's 1,000 points a request, and
+# the heaviest request (hourly_core, 60 weighted calls) stays far under the free tier's
+# 600 a minute. A failed batch is retried resort by resort.
+OM_BATCH_RESORTS = 30
 OM_BACKOFF = [8, 16, 32, 60]
+# Opening the connection gets its own short limit: since 8 Dec 2026 about every sixth new
+# connection to Open-Meteo hangs in the TLS handshake and then works on the retry. With
+# this limit a hang costs 10 s + the first 8 s backoff instead of 60 s + 8 s. The 60 s
+# limit on the whole exchange still applies to a slow but live answer.
+OM_CONNECT_TIMEOUT_S = 10
+# Models compared per resort (daily snowfall at one point). best_match never uses the
+# Canadian model, so Canada adds Environment Canada's gem_seamless as the third opinion,
+# the way the Alps add icon_d2. Batches never mix groups.
+MODEL_GROUPS = {
+    "other": ("best_match", "ecmwf_ifs025"),
+    "alpine": ("best_match", "ecmwf_ifs025", "icon_d2"),
+    "canada": ("best_match", "ecmwf_ifs025", "gem_seamless"),
+}
+# Keys every models.days[].snowfall_cm carries (null when not compared); a group's other
+# models (gem_seamless) are added after them for that group's resorts only.
+MODEL_KEYS = ("best_match", "ecmwf_ifs025", "icon_d2")
 # Pause between Open-Meteo calls. Open-Meteo is limited by its per-minute quota, not by
 # latency, so its calls stay one at a time; this pause may be raised but not lowered below 1 s.
 OM_PAUSE_S = max(1.0, float(os.environ.get("FETCH_OM_PAUSE_S") or 1.0))
+# Weighted calls a second the run allows itself: 9 a second is 540 a minute, under the free
+# tier's 600. After each request the run waits its cost / 9 seconds (never less than
+# OM_PAUSE_S), so the minute limit is not reached instead of being hit and waited out.
+OM_PACE_PER_S = 9
+
+
+def om_weight(n_vars, n_days, n_points=1):
+    """Open-Meteo's charge for one request, in weighted calls: for each point
+    max(1, variables / 10 x max(1, days / 14)). Variables count once per model. Equal to
+    the X-RateLimit-Cost header of the real answers (tests/fetcher_v2/test_free_tier.py)."""
+    return n_points * max(1.0, n_vars / 10 * max(1.0, n_days / 14))
+
+
+def om_url_weight(url):
+    """om_weight of a request URL: its hourly, daily and current variables (times the
+    models, if any), forecast_days (7 when not given) + past_days, and the number of
+    points. The run itself asks for no current block; other callers' URLs may."""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+
+    def names(key):
+        return [x for x in (q.get(key) or [""])[0].split(",") if x]
+
+    n_vars = sum(len(names(k)) for k in ("hourly", "daily", "current")) * max(1, len(names("models")))
+    n_days = int((q.get("forecast_days") or ["7"])[0]) + int((q.get("past_days") or ["0"])[0])
+    return om_weight(n_vars, n_days, max(1, len(names("latitude"))))
 
 
 def _om_points(resort):
+    """Forecast points: base, mid and summit; base only for a small hill (single_point)
+    or when the summit is not known."""
     pts = [("base", resort["base_m"])]
-    if resort["summit_m"] is not None:
+    if resort["summit_m"] is not None and not resort.get("single_point"):
         pts.append(("mid", resort["mid_m"]))
         pts.append(("summit", resort["summit_m"]))
     return pts
+
+
+def _om_top_point(resort):
+    """The one point of the model-comparison call: the summit, or a small hill's single
+    forecast point (its base elevation). None when the summit is not known. The answer is
+    kept as models_summit in both cases."""
+    if resort["summit_m"] is None:
+        return []
+    return [("summit", resort["base_m"] if resort.get("single_point") else resort["summit_m"])]
+
+
+# One point function per request kind (OM_FORECAST_CALLS). Each returns the points of
+# _om_points that this kind asks for, under the band label their answer is stored by.
+def _om_band(resort, band):
+    return [p for p in _om_points(resort) if p[0] == band]
+
+
+def _om_base_point(resort):
+    """daily_base: the base of a resort with more than one point (or with no known summit)."""
+    return [] if resort.get("single_point") else _om_band(resort, "base")
+
+
+def _om_mid_point(resort):
+    return _om_band(resort, "mid")
+
+
+def _om_summit_point(resort):
+    return _om_band(resort, "summit")
+
+
+def _om_hill_point(resort):
+    """daily_hill: a small hill's single point, which is its base and its top at once."""
+    return _om_band(resort, "base") if resort.get("single_point") else []
+
+
+def _om_core_points(resort):
+    """hourly_core: every point that is not the resort's top point."""
+    return [] if resort.get("single_point") else [p for p in _om_points(resort) if p[0] != "summit"]
+
+
+def _om_hourly_top_point(resort):
+    """hourly_top: the summit, or a small hill's single point (label base, where its
+    answer is stored). None when the summit is not known."""
+    return _om_hill_point(resort) or _om_summit_point(resort)
+
+
+# The variables of each forecast request kind.
+OM_DAILY_KINDS = {
+    "daily_base": f"{DAILY_AMOUNTS},{DAILY_BASE_EXTRA}",
+    "daily_mid": DAILY_AMOUNTS,
+    "daily_top": f"{DAILY_AMOUNTS},{DAILY_TOP_EXTRA}",
+    "daily_hill": f"{DAILY_AMOUNTS},{DAILY_BASE_EXTRA},{DAILY_TOP_EXTRA}",
+}
+OM_HOURLY_KINDS = {
+    "hourly_core": HOURLY_CORE,
+    "hourly_top": f"{HOURLY_CORE},{HOURLY_TOP_EXTRA}",
+}
+
+
+def model_group(resort):
+    if resort["country"] in ("Austria", "Switzerland"):
+        return "alpine"
+    return "canada" if resort["country"] == "Canada" else "other"
+
+
+def models_for_key(key):
+    return list(MODEL_GROUPS[key])
+
+
+def models_for(resort):
+    return models_for_key(model_group(resort))
 
 
 def _om_url(kind, lats, lons, elevs, models=None):
     q = (f"?latitude={','.join(f'{x:.4f}' for x in lats)}"
          f"&longitude={','.join(f'{x:.4f}' for x in lons)}"
          f"&elevation={','.join(str(int(e)) for e in elevs)}")
-    if kind == "daily":
-        return f"{OM_URL}{q}&daily={DAILY_VARS}&forecast_days=16&past_days=3&timezone=auto{OM_UNITS}"
-    if kind == "hourly":
-        return (f"{OM_URL}{q}&hourly={HOURLY_VARS}&current={CURRENT_VARS}"
+    if kind in OM_DAILY_KINDS:
+        return (f"{OM_URL}{q}&daily={OM_DAILY_KINDS[kind]}&forecast_days={DAILY_FORECAST_DAYS}"
+                f"&past_days=3&timezone=auto{OM_UNITS}")
+    if kind in OM_HOURLY_KINDS:
+        return (f"{OM_URL}{q}&hourly={OM_HOURLY_KINDS[kind]}"
                 f"&forecast_days=7&past_days=3&timezone=auto{OM_UNITS}")
-    if kind == "plev":
-        return f"{OM_URL}{q}&hourly={PLEV_VARS}&forecast_days=7&past_days=3&timezone=auto{OM_UNITS}"
     if kind == "models":
         return f"{OM_URL}{q}&daily=snowfall_sum&models={','.join(models)}&forecast_days=7&timezone=auto"
     raise ValueError(kind)
 
 
+_OM_NEXT_AT = 0.0   # time.monotonic() before which the next Open-Meteo request must not start
+
+
+def _om_pace_wait():
+    """Wait out what is left of the pause the previous Open-Meteo request asked for
+    (never past the run's time budget)."""
+    wait = min(_OM_NEXT_AT - time.monotonic(), time_left())
+    if wait > 0:
+        time.sleep(wait)
+
+
+def _om_pace_set(url):
+    """After a request: the next one may start cost / OM_PACE_PER_S seconds from now, and
+    never sooner than OM_PAUSE_S. The cost is the one the answer's own X-RateLimit-Cost
+    header reported; without the header (or when the request failed) it is what a request
+    of this shape is charged, so the run stays under the minute limit either way."""
+    global _OM_NEXT_AT
+    cost = OM_COUNTER.last_cost
+    if cost is None:
+        cost = om_url_weight(url)
+    _OM_NEXT_AT = time.monotonic() + max(OM_PAUSE_S, cost / OM_PACE_PER_S)
+
+
 def _om_request(url, n_points, attempts):
-    body = http_json(url, attempts=attempts, backoff_s=OM_BACKOFF, timeout_s=60,
-                     counter=OM_COUNTER, wait_on_429=60)
+    global OM_STOPPED
+    if OM_STOPPED:
+        return None
+    _om_pace_wait()
+    OM_COUNTER.last_cost = None
+    try:
+        body, info = _fetch(url, attempts=attempts, backoff_s=OM_BACKOFF, timeout_s=60, headers=None,
+                            counter=OM_COUNTER, want_json=True, wait_on_429=60,
+                            connect_timeout_s=OM_CONNECT_TIMEOUT_S, give_up_on=OM_GIVE_UP_RE)
+    finally:
+        _om_pace_set(url)
     if body is None:
+        logger.warning(f"Request failed after {attempts} attempt(s): {info} ({_redact(url)[:120]})")
+        if OM_QUOTA_RE.search(info or ""):
+            OM_STOPPED = (f"Open-Meteo's {'hourly' if 'hourly' in info.lower() else 'daily'} "
+                          "request limit is used up")
+            logger.warning(f"{OM_STOPPED}; no further Open-Meteo calls this run")
         return None
     if isinstance(body, dict):
         body = [body]
@@ -2358,14 +2995,10 @@ def _om_request(url, n_points, attempts):
     return body
 
 
-def openmeteo_fetch(kind, resorts, failed_chunks, point_fn, models_fn=None, batch_size=OM_BATCH_RESORTS,
-                    group_fn=None):
-    """Batched Open-Meteo calls. Returns {resort_id: {label: response}}.
-
-    point_fn(resort) -> [(label, elevation_m)]. Resorts with no points are skipped.
-    group_fn(resort) -> key; batches never mix keys (used for icon_d2 regions).
-    """
-    out = {}
+def _om_batches(resorts, point_fn, batch_size=None, group_fn=None):
+    """[(group key, [resorts])]: the resorts that have points, in order, at most batch_size
+    (default OM_BATCH_RESORTS) to a request and never two group keys in one."""
+    batch_size = batch_size or OM_BATCH_RESORTS
     groups = []
     for r in resorts:
         if not point_fn(r):
@@ -2375,16 +3008,31 @@ def openmeteo_fetch(kind, resorts, failed_chunks, point_fn, models_fn=None, batc
             groups[-1][1].append(r)
         else:
             groups.append((key, [r]))
+    return groups
+
+
+def openmeteo_fetch(kind, resorts, failed_chunks, point_fn, models_fn=None, batch_size=OM_BATCH_RESORTS,
+                    group_fn=None):
+    """Batched Open-Meteo calls. Returns {resort_id: {label: response}}.
+
+    point_fn(resort) -> [(label, elevation_m)]. Resorts with no points are skipped.
+    group_fn(resort) -> key; batches never mix keys (used for the model groups).
+    """
+    out = {}
+    groups = _om_batches(resorts, point_fn, batch_size, group_fn)
+
+    def skip_why():
+        return OM_STOPPED or ("run time budget used up" if time_left() <= 0 else None)
+
     for bi, (key, batch) in enumerate(groups):
         label = f"{kind}:{bi}"
-        if time_left() <= 0:
+        why = skip_why()
+        if why:
             failed_chunks.append(label)
             for r in batch:
                 failed_chunks.append(f"{kind}:{r['id']}")
-                r["notes"].append(f"Open-Meteo {kind} call skipped for this resort (run time budget used up)")
+                r["notes"].append(f"Open-Meteo {kind} call skipped for this resort ({why})")
             continue
-        if bi:
-            time.sleep(OM_PAUSE_S)
         models = models_fn(key) if models_fn else None
         pts = [(r, lab, e) for r in batch for lab, e in point_fn(r)]
         url = _om_url(kind, [r["lat"] for r, _, _ in pts], [r["lon"] for r, _, _ in pts],
@@ -2398,11 +3046,11 @@ def openmeteo_fetch(kind, resorts, failed_chunks, point_fn, models_fn=None, batc
         failed_chunks.append(label)
         logger.warning(f"Open-Meteo {label} failed; retrying resort by resort")
         for r in batch:
-            if time_left() <= 0:
+            why = skip_why()
+            if why:
                 failed_chunks.append(f"{kind}:{r['id']}")
-                r["notes"].append(f"Open-Meteo {kind} call skipped for this resort (run time budget used up)")
+                r["notes"].append(f"Open-Meteo {kind} call skipped for this resort ({why})")
                 continue
-            time.sleep(OM_PAUSE_S)
             rp = point_fn(r)
             url = _om_url(kind, [r["lat"]] * len(rp), [r["lon"]] * len(rp), [e for _, e in rp], models)
             body = _om_request(url, len(rp), attempts=3)
@@ -2415,10 +3063,76 @@ def openmeteo_fetch(kind, resorts, failed_chunks, point_fn, models_fn=None, batc
     return out
 
 
+def _om_verify_url():
+    return _om_url("models", [40.59, 46.02], [-111.64, 7.75], [3215, 3883],
+                   ["best_match", "ecmwf_ifs025", "icon_d2"])
+
+
+# The forecast requests of a run, in order: (kind, point function). The model comparison
+# (kind "models", _om_top_point, one model group per batch) follows them. planned_run_cost
+# reads this list, so the plan follows any change made here.
+OM_FORECAST_CALLS = (("daily_base", _om_base_point), ("daily_mid", _om_mid_point),
+                     ("daily_top", _om_summit_point), ("daily_hill", _om_hill_point),
+                     ("hourly_core", _om_core_points), ("hourly_top", _om_hourly_top_point))
+
+
+def om_store(labels, kind, band, resp):
+    """Keep one point's answer where the parsers look for it: daily_<band> or
+    hourly_<band>, and the top point's hourly answer also as plev_summit (it carries the
+    pressure-level temperatures every band's Kuchera ratio reads)."""
+    labels[f"{kind.split('_')[0]}_{band}"] = resp
+    if kind == "hourly_top":
+        labels["plev_summit"] = resp
+
+
+def planned_run_cost(resorts):
+    """What Open-Meteo will charge for one run over these resorts, in weighted calls: the
+    model check, then every resort's forecast requests and its model comparison, each
+    priced by om_url_weight from the URL the run really sends. Batching does not change
+    the sum (every point is charged by itself)."""
+    total = om_url_weight(_om_verify_url())
+    for r in resorts:
+        calls = [(kind, fn(r), None) for kind, fn in OM_FORECAST_CALLS]
+        calls.append(("models", _om_top_point(r), models_for(r)))
+        for kind, pts, models in calls:
+            if pts:
+                total += om_url_weight(_om_url(kind, [r["lat"]] * len(pts), [r["lon"]] * len(pts),
+                                               [e for _, e in pts], models))
+    return total
+
+
+def planned_requests(resorts):
+    """[(kind, weighted calls)] of the requests a run sends when none fails, in the order
+    it sends them: the model check, the batched forecast requests, the batched model
+    comparisons. Their sum is planned_run_cost."""
+    out = [("models", om_url_weight(_om_verify_url()))]
+    calls = [(kind, fn, None, None) for kind, fn in OM_FORECAST_CALLS]
+    calls.append(("models", _om_top_point, models_for_key, model_group))
+    for kind, point_fn, models_fn, group_fn in calls:
+        for key, batch in _om_batches(resorts, point_fn, group_fn=group_fn):
+            pts = [(r, e) for r in batch for _, e in point_fn(r)]
+            url = _om_url(kind, [r["lat"] for r, _ in pts], [r["lon"] for r, _ in pts], [e for _, e in pts],
+                          models_fn(key) if models_fn else None)
+            out.append((kind, om_url_weight(url)))
+    return out
+
+
+def file_age_h(path, now=None):
+    """Hours since the 'updated' time of an existing output file; None when there is no
+    file or it cannot be read (a run is then never held back)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            upd = validate_forecasts_v2._parse_utc(json.load(fh).get("updated"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(upd, datetime):
+        return None
+    return ((now or datetime.now(timezone.utc)) - upd).total_seconds() / 3600
+
+
 def verify_model_call():
     """Spec 2.4 step 5: Alta and Zermatt summit, check suffixed daily keys."""
-    url = _om_url("models", [40.59, 46.02], [-111.64, 7.75], [3215, 3883],
-                  ["best_match", "ecmwf_ifs025", "icon_d2"])
+    url = _om_verify_url()
     body = _om_request(url, 2, attempts=5)
     if body is None:
         return False, "model-agreement verification request failed"
@@ -2741,36 +3455,13 @@ def next_72h(base_resp, mid_resp, summit_resp, H, elevations=None):
                 "label": _period_label(start.hour),
                 "snowfall_cm": r1(strict_sum(vals)),
             })
-    if base_resp is not None:
-        probs = Hourly(base_resp).series("precipitation_probability", times)
-        out["precip_prob_max_pct"] = rint(max(probs)) if probs and all(p is not None for p in probs) else None
+    # precip_prob_max_pct stays null: precipitation probability is no longer fetched.
     return out
-
-
-def now_point(resp):
-    if resp is None:
-        return None
-    c = resp.get("current")
-    if not c:
-        return None
-    is_day = c.get("is_day")
-    return {
-        "temp_c": r1(c.get("temperature_2m")),
-        "apparent_temp_c": r1(c.get("apparent_temperature")),
-        "weather_code": rint(c.get("weather_code")),
-        "wind_kmh": rint(c.get("wind_speed_10m")),
-        "gust_kmh": rint(c.get("wind_gusts_10m")),
-        "freezing_level_m": rint(c.get("freezing_level_height")),
-        "snowfall_cm": r1(c.get("snowfall")),
-        "is_day": None if is_day is None else bool(is_day),
-    }
 
 
 def _daily_by_date(resp):
     d = (resp or {}).get("daily") or {}
-    times = d.get("time") or []
-    if times:
-        times = times[:-1]  # drop day 16 (always null)
+    times = d.get("time") or []   # every day of the answer; build_days keeps index -3..14
     out = {}
     for i, t in enumerate(times):
         out[t] = {k: (v[i] if isinstance(v, list) and i < len(v) else None) for k, v in d.items()}
@@ -2780,23 +3471,26 @@ def _daily_by_date(resp):
 def day_point(row, past):
     if row is None:
         return None
+    # precip_hours, precip_prob_pct, temp_min_c, wind_max_kmh, wind_dir_deg and uv_max are
+    # no longer fetched (no page showed them): the keys stay, always null. weather_code and
+    # sunshine_s are asked at the resort's top point only, so they are null at the others.
     p = {
         "snowfall_cm": r1(row.get("snowfall_sum")),
         "rain_mm": r1(row.get("rain_sum")),
         "precip_mm": r1(row.get("precipitation_sum")),
-        "precip_hours": r1(row.get("precipitation_hours")),
-        "precip_prob_pct": rint(row.get("precipitation_probability_max")),
+        "precip_hours": None,
+        "precip_prob_pct": None,
         "temp_max_c": r1(row.get("temperature_2m_max")),
-        "temp_min_c": r1(row.get("temperature_2m_min")),
-        "wind_max_kmh": rint(row.get("wind_speed_10m_max")),
+        "temp_min_c": None,
+        "wind_max_kmh": None,
         "gust_max_kmh": rint(row.get("wind_gusts_10m_max")),
-        "wind_dir_deg": rint(row.get("wind_direction_10m_dominant")),
+        "wind_dir_deg": None,
         "weather_code": rint(row.get("weather_code")),
         "sunshine_s": rint(row.get("sunshine_duration")),
-        "uv_max": r1(row.get("uv_index_max")),
+        "uv_max": None,
     }
     if past:
-        # Past days keep the amounts plus the raw temperatures and gust the fallen-snow
+        # Past days keep the amounts plus the raw temperature and gust the fallen-snow
         # gates read (cold, thaw, wind-pack; docs/powder_fetcher_fixes.md item 6). They are
         # the model's record of the day, not a forecast; the rest stays null.
         for k in p:
@@ -2805,7 +3499,7 @@ def day_point(row, past):
     return p
 
 
-PAST_DAY_POINT_KEYS = ("snowfall_cm", "rain_mm", "precip_mm", "temp_max_c", "temp_min_c", "gust_max_kmh")
+PAST_DAY_POINT_KEYS = ("snowfall_cm", "rain_mm", "precip_mm", "temp_max_c", "gust_max_kmh")
 
 
 def _parse_local(s):
@@ -2885,13 +3579,17 @@ def _powder_temp(hs, summit, d):
     return r1(sum(t * s for t, s in zip(T, S)) / ssum) if ssum > 0 else None
 
 
-def derive_day(day, prev_day, hourly, elevations, H):
+def derive_day(day, prev_day, hourly, elevations, H, top="summit", top_m=None):
     """Derived fields for one Day (spec 1.9.1).
 
     day / prev_day: assembled Day dicts (prev_day may be None).
     hourly: {"base": Hourly|None, "mid": ..., "summit": ...}
-    elevations: {"base": m, "mid": m|None, "summit": m|None}
+    elevations: {"base": m, "mid": m|None, "summit": m|None}, the forecast points
     H: run local hour (naive) for this resort.
+    top: the band the upper-mountain fields are read from (powder temperature, lift-hour
+         wind, cloud and snowfall, wind hold, ski score, bluebird). "summit" everywhere
+         except a small hill, whose single point is "base" and stands for the whole hill.
+    top_m: the real summit height when top is not "summit" (the 700 hPa wind rule reads it).
     """
     out = _empty_derived()
     bands = [e for e in ("base", "mid", "summit") if elevations.get(e) is not None]
@@ -2899,8 +3597,8 @@ def derive_day(day, prev_day, hourly, elevations, H):
         out[k] = {e: None for e in bands}
     idx = day["index"]
     d = date.fromisoformat(day["date"])
-    hb, hs = hourly.get("base"), hourly.get("summit")
-    summit = day.get("summit")
+    hb, hs = hourly.get("base"), hourly.get(top)
+    summit = day.get(top)
     if day["horizon"] == "past_model":
         # The hourly call reaches back 3 days, so a past day gets the same phase and
         # powder temperature rules as a forecast day: day 0's "rained the day before"
@@ -3015,16 +3713,14 @@ def derive_day(day, prev_day, hourly, elevations, H):
         gl = hs.series("wind_gusts_10m", lift_times)
         if all(v is not None for v in gl):
             out["wind_gust_lift_max_kmh"] = rint(max(gl))
-        at = hs.series("apparent_temperature", lift_times)
-        if all(v is not None for v in at):
-            out["wind_chill_min_c"] = r1(min(at))
+        # wind_chill_min_c stays null: apparent temperature is no longer fetched.
         out["lift_hours_snowfall_cm"] = r1(strict_sum(hs.series("snowfall", lift_times)))
 
     # ---- wind hold (OR). Short days: summit gusts during lift hours, plus 700 hPa
     # wind only where the summit reaches toward that level. Extended days: daily
     # gust only, so true or null.
     if short:
-        summit_m = elevations.get("summit")
+        summit_m = elevations.get("summit") if top == "summit" else top_m
         w7_cond = (gt(out["wind_700hpa_lift_max_kmh"], THRESHOLDS["wind_700hpa_hold_kmh"])
                    if summit_m is not None and summit_m >= THRESHOLDS["wind_700hpa_min_summit_m"]
                    else (False if summit_m is not None else None))
@@ -3035,8 +3731,8 @@ def derive_day(day, prev_day, hourly, elevations, H):
 
     # ---- ski score and bluebird (index 0..6)
     if 0 <= idx <= 6:
-        prev_snow = (prev_day.get("summit") or {}).get("snowfall_cm") if prev_day else None
-        key = "mid" if elevations.get("mid") is not None else "summit"
+        prev_snow = (prev_day.get(top) or {}).get("snowfall_cm") if prev_day else None
+        key = "mid" if elevations.get("mid") is not None else top
         rr = out["rain_risk"][key]
         prev_rr = ((prev_day or {}).get("derived") or {}).get("rain_risk", {}).get(key)
         score = None
@@ -3063,8 +3759,8 @@ def derive_day(day, prev_day, hourly, elevations, H):
     return out
 
 
-def build_days(resp_by_label, elevations, run_utc, H):
-    """Days -3..14 from the daily call, with derived fields."""
+def build_days(resp_by_label, elevations, run_utc, H, top="summit", top_m=None):
+    """Days -3..14 from the daily call, with derived fields (top, top_m: see derive_day)."""
     base_resp = resp_by_label.get("daily_base")
     if not base_resp:   # the same truthiness test as the daily dict below ({} included)
         return []
@@ -3094,11 +3790,13 @@ def build_days(resp_by_label, elevations, run_utc, H):
         days.append(day)
     by_idx = {d["index"]: d for d in days}
     for d in days:
-        d["derived"] = derive_day(d, by_idx.get(d["index"] - 1), hourly, elevations, H)
+        d["derived"] = derive_day(d, by_idx.get(d["index"] - 1), hourly, elevations, H, top, top_m)
     return days
 
 
-def week_summary(days):
+def week_summary(days, top="summit"):
+    """Week and extended totals. top: the band best_snow_day and the sunshine tie-break
+    read ("base" for a small hill's single point)."""
     by = {d["index"]: d for d in days}
 
     def total(e, idxs):
@@ -3112,7 +3810,7 @@ def week_summary(days):
     week = {"base_cm": total("base", range(7)), "mid_cm": total("mid", range(7)),
             "summit_cm": total("summit", range(7)), "best_snow_day": None,
             "best_ski_day": None, "best_ski_day_score_cm": None}
-    svals = [((by.get(i) or {}).get("summit") or {}).get("snowfall_cm") if i in by else None for i in range(7)]
+    svals = [((by.get(i) or {}).get(top) or {}).get("snowfall_cm") if i in by else None for i in range(7)]
     if all(v is not None for v in svals) and any(v > 0 for v in svals):
         m = max(svals)
         week["best_snow_day"] = svals.index(m)
@@ -3124,7 +3822,7 @@ def week_summary(days):
         sc = d["derived"]["ski_score_cm"]
         if sc is None:
             continue
-        sun = (d.get("summit") or {}).get("sunshine_s")
+        sun = (d.get(top) or {}).get("sunshine_s")
         cands.append((sc, sun if sun is not None else -1, -i, i))
     if cands:
         best = max(cands)
@@ -3139,38 +3837,13 @@ def week_summary(days):
 
 
 def storm_flags(days, use_summit):
+    """The resort's day flags. storm_incoming and storm_reasons are null: they needed the
+    daily precipitation probability, which is no longer fetched, and no page showed them.
+    The keys stay."""
     e = "summit" if use_summit else "base"
-    by = {d["index"]: d for d in days}
-
-    def snow(i):
-        dp = (by.get(i) or {}).get(e)
-        return dp.get("snowfall_cm") if dp else None
-
-    reasons = []
-    conds = []
-    s3 = strict_sum([snow(1), snow(2), snow(3)])
-    c1 = None if s3 is None else s3 >= THRESHOLDS["storm_3day_cm"]
-    conds.append(c1)
-    if c1 is True:
-        reasons.append({"index": 1, "date": by[1]["date"], "reason": "3-day total"})
-    for i in range(7):
-        dp = (by.get(i) or {}).get(e)
-        if not dp:
-            conds.append(None)
-            continue
-        code, prob = dp.get("weather_code"), dp.get("precip_prob_pct")
-        sf = dp.get("snowfall_cm")
-        # Spec 1.11: a heavy-snow code alone is not enough; the day must also
-        # forecast at least storm_day_min_cm of snow. Missing input -> unknown.
-        c = tri_and(None if code is None else code in THRESHOLDS["storm_codes"],
-                    None if prob is None else prob >= THRESHOLDS["storm_prob_pct"],
-                    None if sf is None else sf >= THRESHOLDS["storm_day_min_cm"])
-        conds.append(c)
-        if c is True:
-            reasons.append({"index": i, "date": by[i]["date"], "reason": "heavy snow code"})
     flags = {
-        "storm_incoming": tri_or(*conds) if days else None,
-        "storm_reasons": reasons,
+        "storm_incoming": None,
+        "storm_reasons": None,
         "bluebird_days": [d["index"] for d in days if d["derived"]["bluebird"] is True],
         "wind_hold_days": [d["index"] for d in days if 0 <= d["index"] <= 14 and d["derived"]["wind_hold"] is True],
         "rain_days": [],
@@ -3178,7 +3851,7 @@ def storm_flags(days, use_summit):
     }
     for d in days:
         if 0 <= d["index"] <= 6:
-            key = "mid" if d.get("mid") is not None else "summit"
+            key = "mid" if d.get("mid") is not None else e
             if d["derived"]["rain_risk"][key] is True:
                 flags["rain_days"].append(d["index"])
             if d["derived"]["mixed_risk"][key] is True:
@@ -3197,7 +3870,7 @@ def model_agreement(resp, models, today):
         if not 0 <= idx <= 6:
             continue
         vals = {}
-        for m in ("best_match", "ecmwf_ifs025", "icon_d2"):
+        for m in MODEL_KEYS + tuple(x for x in models if x not in MODEL_KEYS):
             arr = d.get(f"snowfall_sum_{m}") if m in models else None
             vals[m] = r1(arr[i]) if arr is not None and i < len(arr) else None
         days.append({"index": idx, "snowfall_cm": vals})
@@ -3248,7 +3921,7 @@ def choose_depth(r):
 
     # Plan 0.3. Resort reports first where they exist (they describe the slopes);
     # stations in config order, fresh readings only.
-    if country == "USA":
+    if country in ("USA", "Canada"):
         chain = [from_report, from_station]
     elif country in ("Austria", "Switzerland"):
         chain = [from_station]
@@ -3301,7 +3974,13 @@ def recent_measured(r):
 
 def assemble_resort(r, om, run_utc, models_ok, models_for):
     labels = om.get(r["id"], {})
-    has_summit = r["summit_m"] is not None
+    # A small hill has one forecast point, at its base elevation. It is written like a resort
+    # with no summit forecast (mid and summit bands null), except that it keeps its real
+    # summit height, carries "single_point": true, and its upper-mountain fields (wind hold,
+    # ski score, powder temperature, bluebird, model comparison) are read from that one point.
+    single = bool(r.get("single_point"))
+    has_summit = r["summit_m"] is not None and not single   # a summit forecast point exists
+    top = "base" if single else "summit"
     hb, hm, hs = labels.get("hourly_base"), labels.get("hourly_mid"), labels.get("hourly_summit")
     tz = None
     offset = None
@@ -3312,16 +3991,22 @@ def assemble_resort(r, om, run_utc, models_ok, models_for):
             break
     H = local_hour(run_utc, offset) if offset is not None else None
 
-    elevations = {"base": r["base_m"], "mid": r["mid_m"], "summit": r["summit_m"]}
-    days = build_days(labels, elevations, run_utc, H)
+    elevations = {"base": r["base_m"], "mid": r["mid_m"] if has_summit else None,
+                  "summit": r["summit_m"] if has_summit else None}
+    days = build_days(labels, elevations, run_utc, H, top, r["summit_m"])
     by_i = {d["index"]: d for d in days}
-    week, extended = week_summary(days)
+    week, extended = week_summary(days, top)
     flags = storm_flags(days, use_summit=has_summit)
 
     stations = sorted(r.get("stations", []), key=lambda s: s["distance_km"])
     r["stations"] = stations
     mark_freshness(r, run_utc)
     depth = choose_depth(r)
+    if depth["kind"] == "measured":
+        s = _best_station(r)
+        if s["elevation_m"] is not None and s["elevation_m"] < r["base_m"]:
+            r["notes"].append(f"Depth is from {s['provider']} {s['name']}, a station "
+                              f"{r['base_m'] - s['elevation_m']:,} m below the {r['base_m']:,} m base")
     measured = recent_measured(r)
     stations = [{k: v for k, v in s.items() if not k.startswith("_")} for s in stations]
 
@@ -3340,8 +4025,9 @@ def assemble_resort(r, om, run_utc, models_ok, models_for):
     nxt = next_72h(hb, hm, hs, H, elevations)
 
     # Which model grid cell each elevation's call landed on, and whether two
-    # bands got identical precipitation (Open-Meteo adjusts only temperature
-    # for elevation; precipitation is the cell's). Facts only, nothing filled.
+    # bands got identical precipitation. The elevation asked for moves the
+    # temperature, and with it the rain/snow split, and can change the cell
+    # Open-Meteo picks; total precipitation is the cell's. Facts only, nothing filled.
     model_cells = {}
     for e, resp in (("base", hb), ("mid", hm), ("summit", hs)):
         model_cells[e] = ({"lat": resp.get("latitude"), "lon": resp.get("longitude"),
@@ -3369,11 +4055,12 @@ def assemble_resort(r, om, run_utc, models_ok, models_for):
     if nxt["mid_equals_summit"] is True:
         r["notes"].append("Mid-mountain and summit get the same forecast precipitation for the next three days; "
                           "the model cannot separate these heights here")
-    now = {"local_time": _hfmt(H) if H else None, "base": now_point(hb),
-           "summit": now_point(hs) if has_summit else None}
+    # The current conditions are no longer fetched (see the note above _om_url's variable
+    # lists): now keeps its shape, with the run's local hour and null points.
+    now = {"local_time": _hfmt(H) if H else None, "base": None, "summit": None}
 
     models = None
-    if models_ok and has_summit and labels.get("models_summit") and offset is not None:
+    if models_ok and r["summit_m"] is not None and labels.get("models_summit") and offset is not None:
         today = (run_utc + timedelta(seconds=offset)).date()
         models = model_agreement(labels["models_summit"], models_for(r), today)
 
@@ -3390,14 +4077,14 @@ def assemble_resort(r, om, run_utc, models_ok, models_for):
     if not forecast_ok:
         r["notes"].append("Base forecast incomplete for days 0 to 6")
 
-    return {
+    out = {
         "id": r["id"], "name": r["name"], "country": r["country"], "region": r["region"],
         "lat": r["lat"], "lon": r["lon"], "timezone": tz, "utc_offset_s": offset,
         "elevation_m": r["base_m"], "summit_elevation_m": r["summit_m"], "mid_elevation_m": r["mid_m"],
         "elevation_note": r["elev_note"],
         "base_depth_cm": depth["value_cm"], "base_depth_source": depth["source_label"],
-        "temp_c": (now["base"] or {}).get("temp_c"),
-        "summit_temp_c": (now["summit"] or {}).get("temp_c"),
+        "temp_c": None,            # legacy keys of the current temperature, no longer fetched
+        "summit_temp_c": None,
         "forecast": forecast,
         "seven_day_total_cm": week["base_cm"],
         "summit_seven_day_total_cm": week["summit_cm"],
@@ -3420,6 +4107,9 @@ def assemble_resort(r, om, run_utc, models_ok, models_for):
             "notes": list(dict.fromkeys(r["notes"])),
         },
     }
+    if single:
+        out["single_point"] = True
+    return out
 
 
 def sources_block(resorts_out):
@@ -3436,9 +4126,10 @@ def sources_block(resorts_out):
              "SNOTEL": "SNOTEL stations", "GeoSphere": "GeoSphere TAWES stations", "SLF": "SLF stations",
              "JMA": "JMA AMeDAS stations", "Meteo-France": "Météo-France stations",
              "Meteocat": "Meteocat XEMA stations", "Tirol": "Land Tirol stations",
-             "AEMET": "AEMET stations"}
+             "AEMET": "AEMET stations", "RSCQ": "Quebec climate network stations",
+             "BCRFC": "BC snow stations"}
     base_depth = {}
-    for c in ("USA", "Austria", "Switzerland", "Japan", "France", "Spain"):
+    for c in ("USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain"):
         n = totals.get(c, 0)
         parts = [f"{names[p]} ({k} of {n})" for p, k in sorted(counts.get(c, {}).items(), key=lambda x: -x[1])]
         base_depth[c] = ", ".join(parts) if parts else "none this run"
@@ -3477,6 +4168,15 @@ def sources_block(resorts_out):
          "used_for": "measured snow depth at Tyrolean stations (Wetterstationsdaten Tirol, data.tirol.gv.at)"},
         {"id": "aemet", "name": "AEMET OpenData", "url": "https://opendata.aemet.es", "kind": "measured",
          "used_for": "measured snow depth at Spanish stations"},
+        {"id": "rscq", "name": "Réseau de surveillance du climat du Québec (RSCQ), MELCCFP (CC BY 4.0)",
+         "url": "https://www.donneesquebec.ca/recherche/dataset/rscq-donnees-meteorologiques-horaires-recentes",
+         "kind": "measured", "used_for": "measured snow depth at Quebec stations"},
+        {"id": "bcrfc", "name": "BC River Forecast Centre, automated snow weather stations",
+         "url": "https://www2.gov.bc.ca/gov/content/environment/air-land-water/water/water-science-data/"
+                "water-data-tools/snow-survey-data",
+         "kind": "measured",
+         "used_for": "measured snow depth at British Columbia stations (contains information licensed "
+                     "under the Open Government Licence – British Columbia)"},
         {"id": "onthesnow", "name": "OnTheSnow", "url": "https://www.onthesnow.com", "kind": "resort_report",
          "used_for": "resort-reported base, mid and summit depth and new snow"},
         {"id": "tenki", "name": "tenki.jp", "url": "https://tenki.jp", "kind": "resort_report",
@@ -3572,13 +4272,22 @@ def _main(argv=None):
     ap.add_argument("--no-write", action="store_true")
     args = ap.parse_args(argv)
 
-    global _RUN_DEADLINE, _PHASE_DEADLINE
+    global _RUN_DEADLINE, _PHASE_DEADLINE, OM_STOPPED
+    OM_STOPPED = None
     started = datetime.now(timezone.utc)
+    # Fresh-file check, before any request: the scheduled workflow fires more often than a
+    # run is due and sets FETCH_MIN_AGE_H, so a start that comes too soon ends here.
+    if FETCH_MIN_AGE_H is not None:
+        age_h = file_age_h(args.out, started)
+        if age_h is not None and age_h < FETCH_MIN_AGE_H:
+            logger.info(f"Not started: {args.out} was updated {age_h:.1f} h ago, less than "
+                        f"FETCH_MIN_AGE_H={FETCH_MIN_AGE_H:g}; nothing fetched, nothing written")
+            return EXIT_NOT_STARTED
     t0 = time.monotonic()
     _RUN_DEADLINE = t0 + RUN_BUDGET_S
     # Measured sources and resort reports must leave OM_RESERVE_S of the budget for Open-Meteo.
     _PHASE_DEADLINE = t0 + max(RUN_BUDGET_S - OM_RESERVE_S, 0)
-    OM_COUNTER.requests = OM_COUNTER.retries = 0
+    OM_COUNTER.reset()
     warnings: list[str] = []
     provider_status: dict[str, str] = {}
 
@@ -3591,6 +4300,30 @@ def _main(argv=None):
             raise SystemExit(f"unknown resort(s): {unknown}")
         resorts = [r for r in resorts if r["name"] in wanted]
     logger.info(f"Resorts: {len(resorts)}")
+
+    # Start check. The model check is the run's first Open-Meteo request, and its answer
+    # carries Open-Meteo's own count of what is left of the allowance. When that is less
+    # than this run will cost (plus a margin), the run ends here: nothing else is fetched
+    # and nothing is written. Open-Meteo reports the tightest of its minute, hour and day
+    # windows, so the answer settles the question only when it speaks for the hour or the
+    # day; a minute-window answer, or one without the header or without its window, lets the
+    # run carry on as before.
+    planned = planned_run_cost(resorts)
+    try:
+        models_ok, models_why = verify_model_call()
+    except Exception as e:   # a malformed answer switches the optional feature off, no more
+        logger.exception("model-agreement verification failed")
+        models_ok, models_why = False, f"verification response malformed ({type(e).__name__}: {e})"
+    logger.info(f"Model-agreement verification: {models_ok} ({models_why})")
+    remaining_at_start, window_at_start = OM_COUNTER.remaining, OM_COUNTER.remaining_window_s
+    logger.info(f"Open-Meteo allowance: planned cost {planned:.1f} weighted calls, remaining "
+                f"{remaining_at_start} (window {window_at_start} s)")
+    if (remaining_at_start is not None and window_at_start is not None and window_at_start >= 3600
+            and remaining_at_start < planned * OM_START_MARGIN):
+        logger.warning(f"Not started: Open-Meteo reports {remaining_at_start:g} weighted calls left, "
+                       f"this run needs {planned * OM_START_MARGIN:.1f} ({planned:.1f} planned x "
+                       f"{OM_START_MARGIN}); nothing else fetched, nothing written")
+        return EXIT_NOT_STARTED
 
     # 2-4. Three independent fetch chains on different hosts, run at the same time:
     #   measured  - the station providers, one after another
@@ -3612,6 +4345,8 @@ def _main(argv=None):
         g("Meteocat", meteocat_batch, rs, started, warnings, provider_status)
         g("Tirol", tirol_batch, rs, started, warnings, provider_status)
         g("AEMET", aemet_batch, rs, started, warnings, provider_status)
+        g("RSCQ", rscq_batch, rs, started, warnings, provider_status)
+        g("BCRFC", bcrfc_batch, rs, started, warnings, provider_status)
 
     def reports_chain(rs, warnings, provider_status):
         logger.info("--- resort reports ---")
@@ -3619,50 +4354,27 @@ def _main(argv=None):
         g("OnTheSnow", onthesnow_all, rs, warnings, provider_status)
         g("tenki.jp", tenki_all, rs, warnings, provider_status)
 
-    alpine = {"Austria", "Switzerland"}
-
-    def models_for_key(key):
-        return ["best_match", "ecmwf_ifs025"] + (["icon_d2"] if key == "alpine" else [])
-
-    def models_for(r):
-        return models_for_key("alpine" if r["country"] in alpine else "other")
-
     om: dict[str, dict] = {}
     failed_chunks: list[str] = []
-    models_state = {}
 
     def openmeteo_chain(rs, warnings, provider_status):
         # From here on only the run budget applies.
         logger.info(f"--- Open-Meteo --- ({int(time_left())} s of run budget left)")
-        for kind in ("daily", "hourly"):
-            res = openmeteo_fetch(kind, rs, failed_chunks, _om_points)
+        # (_om_request spaces the calls by their cost; the model check already ran, first.)
+        for kind, point_fn in OM_FORECAST_CALLS:
+            res = openmeteo_fetch(kind, rs, failed_chunks, point_fn)
             for rid, labs in res.items():
-                for lab, resp in labs.items():
-                    om.setdefault(rid, {})[f"{kind}_{lab}"] = resp
-            time.sleep(OM_PAUSE_S)
-        res = openmeteo_fetch("plev", rs, failed_chunks,
-                              point_fn=lambda r: [("summit", r["summit_m"])] if r["summit_m"] is not None else [])
-        for rid, labs in res.items():
-            om.setdefault(rid, {})["plev_summit"] = labs.get("summit")
-        time.sleep(OM_PAUSE_S)
-        try:
-            models_ok, why = verify_model_call()
-        except Exception as e:   # a malformed answer switches the optional feature off, no more
-            logger.exception("model-agreement verification failed")
-            models_ok, why = False, f"verification response malformed ({type(e).__name__}: {e})"
-        logger.info(f"Model-agreement verification: {models_ok} ({why})")
+                for lab, resp in labs.items():   # daily_base ... hourly_summit, plev_summit
+                    om_store(om.setdefault(rid, {}), kind, lab, resp)
         if models_ok:
-            time.sleep(OM_PAUSE_S)
-            res = openmeteo_fetch(
-                "models", rs, failed_chunks,
-                point_fn=lambda r: [("summit", r["summit_m"])] if r["summit_m"] is not None else [],
-                models_fn=models_for_key,
-                group_fn=lambda r: "alpine" if r["country"] in alpine else "other")
+            res = openmeteo_fetch("models", rs, failed_chunks, point_fn=_om_top_point,
+                                  models_fn=models_for_key, group_fn=model_group)
             for rid, labs in res.items():
                 om.setdefault(rid, {})["models_summit"] = labs.get("summit")
         else:
-            warnings.append(f"Model agreement skipped: {why}")
-        models_state["ok"] = models_ok
+            warnings.append(f"Model agreement skipped: {models_why}")
+        if OM_STOPPED:
+            warnings.append(f"{OM_STOPPED}; the remaining Open-Meteo calls were skipped")
 
     _run_chains(resorts, warnings, provider_status, [
         (measured_chain, phase_deadline),
@@ -3670,7 +4382,6 @@ def _main(argv=None):
         (openmeteo_chain, None),
     ])
     _PHASE_DEADLINE = None
-    models_ok = models_state["ok"]
 
     # 5-6. derive + assemble. One resort's malformed forecast must not stop the other resorts:
     # first drop only its model-agreement answer, then all of its Open-Meteo data, so it
@@ -3701,7 +4412,8 @@ def _main(argv=None):
 
     finished = datetime.now(timezone.utc)
     by_provider = {"SNOTEL": 0, "GeoSphere": 0, "SLF": 0, "OnTheSnow": 0, "tenki.jp": 0,
-                   "JMA": 0, "Meteo-France": 0, "Meteocat": 0, "Tirol": 0, "AEMET": 0}
+                   "JMA": 0, "Meteo-France": 0, "Meteocat": 0, "Tirol": 0, "AEMET": 0,
+                   "RSCQ": 0, "BCRFC": 0}
     for r in out_resorts:
         p = r["depth"]["provider"]
         if p in by_provider:
@@ -3723,8 +4435,18 @@ def _main(argv=None):
             "finished_utc": utc_iso(finished),
             "duration_s": int((finished - started).total_seconds()),
             "resort_count": len(out_resorts),
+            # weighted_calls is the sum of Open-Meteo's own X-RateLimit-Cost headers and the
+            # remaining_* values are its X-RateLimit-Remaining at the first and the last
+            # answer, each with the window (seconds) it was reported for; all null when the
+            # headers were not sent. planned_weighted_calls is planned_run_cost for this run.
             "open_meteo": {"requests": OM_COUNTER.requests, "retries": OM_COUNTER.retries,
-                           "failed_chunks": failed_chunks},
+                           "failed_chunks": failed_chunks,
+                           "weighted_calls": None if OM_COUNTER.weighted is None else round(OM_COUNTER.weighted, 3),
+                           "planned_weighted_calls": round(planned, 3),
+                           "remaining_at_start": remaining_at_start,
+                           "remaining_at_end": OM_COUNTER.remaining,
+                           "remaining_window_s_at_start": window_at_start,
+                           "remaining_window_s_at_end": OM_COUNTER.remaining_window_s},
             "coverage": {
                 "forecast": sum(1 for r in out_resorts if r["quality"]["forecast_ok"]),
                 "depth": sum(1 for r in out_resorts if r["depth"]["value_cm"] is not None),
@@ -3752,7 +4474,7 @@ def _main(argv=None):
         for e in errors[:50]:
             logger.error(f"VALIDATION: {e}")
         logger.error(f"Validation failed with {len(errors)} error(s); file NOT written")
-        return 2
+        return EXIT_OM_QUOTA if OM_STOPPED else 2
 
     # 8. write
     if not args.no_write:

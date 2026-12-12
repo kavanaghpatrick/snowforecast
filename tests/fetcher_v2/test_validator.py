@@ -25,9 +25,17 @@ def test_base_file_is_valid(v, smoke):
     assert V(v, smoke) == []
 
 
-def test_validator_default_count_tracks_the_roster(f, v):
-    """The expansion plans add resorts in phases; the validator's default must move with build_resorts()."""
-    assert v.EXPECTED_RESORTS == len(f.build_resorts())
+def test_validator_has_no_resort_count_of_its_own(f, v, smoke):
+    """The expansion plans add resorts in phases, so the validator holds no count to edit: the
+    fetcher passes its own roster size, and without one the file's run.resort_count is checked."""
+    assert not hasattr(v, "EXPECTED_RESORTS")
+    n = len(f.build_resorts())
+    assert n == 97 + len(f.resorts_canada.CANADA_SKI_AREAS)
+    assert v.validate(smoke) == []                                   # 7 resorts, resort_count 7
+    assert v.validate(smoke, expected_count=n) == [f"resort count 7 != {n}"]
+    smoke["run"]["resort_count"] = None
+    assert v.validate(smoke) == ["run.resort_count is not a whole number: None"]
+    assert v.validate(smoke, expected_count=7) == []
 
 
 def test_validator_knows_every_country_and_provider(f, v):
@@ -70,7 +78,7 @@ def m_drop_resort(d):
 
 
 def m_country(d):
-    _r(d, "alta")["country"] = "Canada"
+    _r(d, "alta")["country"] = "Atlantis"
 
 
 def m_station_far(d):
@@ -234,7 +242,7 @@ CASES = [
     (m_schema, "schema_version is 2"),
     (m_dup_id, "resort ids are not unique"),
     (m_drop_resort, "resort count 6 != 7"),
-    (m_country, "bad country Canada"),
+    (m_country, "bad country Atlantis"),
     (m_station_far, "is 15.1 km away"),
     (m_station_order, "stations not sorted by distance"),
     (m_station_provider, "bad station provider NWS"),

@@ -16,7 +16,8 @@ Every response body is a recorded real payload (tests/fetcher_v2/fixtures/),
 or that payload deformed by one of the failure modes below. No mocks, no
 patching: these are sockets.
 
-Rule = dict(host=regex, path=regex, mode=..., body=bytes | om=list-of-points, ...)
+Rule = dict(host=regex, path=regex, mode=..., body=bytes | om=list-of-points, ...);
+headers={...} adds response headers (the recorded rate-limit headers of a real answer).
 Modes: replay, status (code), garbage (text), truncate (frac, no_length), slow
 (delay_s, before headers), fail_first (n failures with `fail_code`, then replay),
 drip (chunk bytes every every_s seconds), redirect (code, location), close (hang up, no answer).
@@ -87,8 +88,8 @@ def _make_handler(engine, fixed_host=None):
             ctype = rule.get("ctype", "application/json")
             if mode == "fail_first":
                 if hit <= rule["n"]:
-                    return self._send(rule.get("fail_code", 500), b'{"error":"replay failure"}',
-                                      "application/json", rule.get("headers"))
+                    return self._send(rule.get("fail_code", 500), rule.get("fail_body", b'{"error":"replay failure"}'),
+                                      "application/json", rule.get("fail_headers", rule.get("headers")))
                 mode = "replay"
             if mode == "close":   # accept, read the request, answer nothing, hang up
                 self.close_connection = True
@@ -107,10 +108,10 @@ def _make_handler(engine, fixed_host=None):
                     return
                 body = om_points_body(rule["om"], u.query) if "om" in rule else rule["body"]
                 if mode == "replay":
-                    return self._send(200, body, ctype)
+                    return self._send(200, body, ctype, rule.get("headers"))
                 if mode == "slow":
                     time.sleep(rule["delay_s"])
-                    return self._send(200, body, ctype)
+                    return self._send(200, body, ctype, rule.get("headers"))
                 if mode == "drip":
                     # Honest headers, then the body a few bytes at a time: every single
                     # read succeeds well inside a socket timeout.
