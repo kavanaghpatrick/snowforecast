@@ -1,103 +1,46 @@
 # Snowforecast
 
-ML-powered snowfall predictions for Western US ski resorts.
+Snow forecasts and snow depths for 308 ski resorts in the USA, Canada, the Alps, the Pyrenees and Japan.
 
 [![CI](https://github.com/kavanaghpatrick/snowforecast/actions/workflows/ci.yml/badge.svg)](https://github.com/kavanaghpatrick/snowforecast/actions/workflows/ci.yml)
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://snowforecast.streamlit.app)
 
-## Features
+## How it works
 
-- 7-day snow forecasts for 100+ Western US ski resorts
-- Interactive map with resort markers and forecast overlay
-- 3D terrain visualization with elevation bands
-- SNOTEL snowpack integration
-- Snow quality indicators (powder vs wet snow)
-- Favorites with local storage
-- Confidence visualization with uncertainty bands
+1. `scripts/fetch_data_v2.py` (standard library only) asks Open-Meteo for the forecasts and reads
+   measured snow depth from public station networks and resort reports. It writes
+   `data/forecasts_v2.json`. The Canadian roster lives in `scripts/resorts_canada.py`.
+2. `scripts/validate_forecasts_v2.py` checks that file before it is published.
+3. The `Refresh Dashboard V2 Data` workflow runs the fetcher up to four times a day and commits the file.
+   Everything fits Open-Meteo's free allowance.
+4. The Streamlit app (`streamlit_app.py`, code in `dashboard_v2/`) reads the file and shows it.
 
-## Quick Start
+Every number shown is a real value from a real response. Missing data is shown as missing.
 
-```bash
-# Install
-pip install -e ".[all]"
-
-# Run dashboard locally
-streamlit run src/snowforecast/dashboard/app.py
-
-# Run API locally
-uvicorn src.snowforecast.api.app:app --reload
-```
-
-## Project Structure
-
-```
-snowforecast/
-├── src/snowforecast/
-│   ├── pipelines/     # Data ingestion (SNOTEL, GHCN, ERA5, HRRR, DEM, OpenSkiMap)
-│   ├── features/      # Feature engineering (spatial, temporal, terrain, atmospheric)
-│   ├── models/        # ML models (Linear, GradientBoosting, LSTM, U-Net, Ensemble)
-│   ├── cache/         # DuckDB cache with background refresh
-│   ├── api/           # FastAPI backend
-│   └── dashboard/     # Streamlit dashboard with 14 components
-└── tests/             # 1,626 tests
-```
-
-## Data Sources
-
-| Source | Type | Resolution | Purpose |
-|--------|------|------------|---------|
-| SNOTEL | Point | Hourly | Ground truth snow depth |
-| GHCN | Point | Daily | Historical temperature/precip |
-| ERA5-Land | Grid | 9km | Long-term weather history |
-| HRRR | Grid | 3km | High-resolution forecasts |
-| Copernicus DEM | Grid | 30m | Terrain features |
-| OpenSkiMap | Point | - | Resort locations |
-
-## Development
+## Run it
 
 ```bash
-# Run all tests
-pytest tests/ -v
+pip3 install -r requirements.txt
+streamlit run streamlit_app.py
 
-# Run with coverage
-pytest tests/ --cov=src/snowforecast --cov-report=html
-
-# Lint
-ruff check src/ tests/
+# Fetch a few resorts into a scratch file (never overwrite the live file by hand)
+python3 scripts/fetch_data_v2.py --only "Alta,Whistler Blackcomb" --out /tmp/sample.json
+python3 scripts/validate_forecasts_v2.py /tmp/sample.json --health
 ```
 
-## Deployment
+## Tests
 
-### Streamlit Cloud (Dashboard)
-
-1. Fork this repo
-2. Go to [share.streamlit.io](https://share.streamlit.io)
-3. Connect your GitHub and select this repo
-4. Set main file path: `src/snowforecast/dashboard/app.py`
-5. Deploy!
-
-### GitHub Actions (CI)
-
-CI runs automatically on push/PR:
-- Linting with ruff
-- Parallel test groups (pipelines, features, models, cache, dashboard, api)
-- Coverage reporting on main
-
-## Architecture
-
+```bash
+python3 -m pytest tests/fetcher_v2 tests/dashboard_v2 -q
+ruff check dashboard_v2 scripts/fetch_data_v2.py scripts/validate_forecasts_v2.py tests/dashboard_v2 tests/fetcher_v2
 ```
-┌─────────────────┐     ┌─────────────────┐
-│  Streamlit      │────▶│  CachedPredictor│
-│  Dashboard      │     │  (DuckDB)       │
-└─────────────────┘     └────────┬────────┘
-                                 │
-                    ┌────────────┴────────────┐
-                    ▼                         ▼
-           ┌────────────────┐       ┌────────────────┐
-           │  HRRR/NOAA     │       │  DEM/Terrain   │
-           │  Forecasts     │       │  Features      │
-           └────────────────┘       └────────────────┘
-```
+
+Tests replay recorded real responses; there are no mocks.
+
+## History
+
+The project began as a machine-learning snowfall model. That code was removed from `main`;
+the tag `v1-ml-archive` is the last commit that contains it.
 
 ## License
 

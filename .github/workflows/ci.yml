@@ -1,14 +1,12 @@
 name: CI
 
 # Lints and tests the live product: the V2 dashboard and fetcher.
-# The retired V1 ML stack (src/) is excluded here and in ruff.toml;
-# its own suites live in test-pipelines.yml, which only fires on V1 paths.
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}

@@ -1,8 +1,6 @@
 # Data directories (large files, not for git)
 data/
 # Exceptions for Streamlit Cloud deployment
-!data/cache/
-!data/cache/snowforecast.duckdb
 !data/forecasts_v2.json
 *.parquet
 *.nc

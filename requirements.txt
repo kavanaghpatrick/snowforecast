@@ -1,4 +1,5 @@
 # Streamlit Cloud requirements for the v2 dashboard (the only cloud consumer
-# of this file). The old ML stack moved to requirements-ml-archive.txt.
+# of this file). The old ML stack was removed; the
+# tag v1-ml-archive is the last commit that has it.
 streamlit==1.66.1
 tzdata==2025.2

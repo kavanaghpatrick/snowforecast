@@ -1,6 +1,6 @@
-# Lint scope: the live V2 dashboard and fetcher. The retired V1 ML stack
-# (src/, its tests) is excluded; it predates this config and nothing runs it.
-extend-exclude = ["src", "tests/pipelines", "tests/api", "tests/e2e", "playwright-test"]
+# Lint scope: the live V2 dashboard and fetcher. tests/e2e holds old local
+# browser scripts that git ignores.
+extend-exclude = ["tests/e2e"]
 
 [lint]
 # Explicit select: newer ruff releases widen their defaults (0.17 added import
