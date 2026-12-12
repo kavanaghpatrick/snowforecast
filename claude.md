@@ -4,7 +4,7 @@
 
 ## What this project is
 
-A snow-forecast site for 308 ski resorts (USA, Canada, Alps, Pyrenees, Japan), live at
+A snow-forecast site for 309 ski areas (USA, Canada, Alps, Pyrenees, Japan, Kazakhstan), live at
 snowforecast.streamlit.app.
 
 - `scripts/fetch_data_v2.py`: the fetcher. One file, standard library only. Writes `data/forecasts_v2.json`.
@@ -12,7 +12,7 @@ snowforecast.streamlit.app.
 - `scripts/validate_forecasts_v2.py`: checks the file before it is published.
 - `dashboard_v2/` and `streamlit_app.py`: the Streamlit app.
 - `.github/workflows/refresh_v2.yml`: refreshes the data up to four times a day inside Open-Meteo's
-  free allowance. `monitor.yml` watches its age. `ci.yml` lints and tests.
+  free allowance. `monitor.yml` watches its age. `ci.yml` lints only; the tests run locally, not on GitHub.
 - `docs/`: specs and decisions for the live system.
 
 The original machine-learning model and its pipelines were removed from `main` on 12 Dec 2026.
@@ -26,6 +26,14 @@ ruff check dashboard_v2 scripts/fetch_data_v2.py scripts/validate_forecasts_v2.p
 python3 scripts/fetch_data_v2.py --only "Alta" --out /tmp/sample.json   # never write the live file by hand
 streamlit run streamlit_app.py
 ```
+
+## Fast path: load the `resorts` skill
+
+For anything about a resort looking wrong, checking many resorts, adding a resort, a stale site or
+failing tests, load the `resorts` skill first (`.claude/skills/resorts/SKILL.md`). It drives
+`tools/sf/sf`, a Rust tool that answers each of those in about a second and builds itself on first
+use: `sf check <resort>`, `sf sweep`, `sf status`, `sf test`, `sf fails`, `sf probe`,
+`sf roster`, `sf plan`. Answer from its output before starting any agent.
 
 ## Rules
 
