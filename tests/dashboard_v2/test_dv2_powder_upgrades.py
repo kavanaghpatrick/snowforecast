@@ -443,19 +443,57 @@ def _strip_new(data):
     return data
 
 
+def _verdict_key(r, i):
+    """A forecast verdict without its resort and day objects, for comparing
+    the same resort-day across two copies of the file."""
+    row, why = P.forecast_verdict(r, i)
+    if row is None:
+        return None, why
+    s = row["score"]
+    return (row["cm"], row["page_cm"], s["q"], s["label"], s["crust"]), why
+
+
 @pytest.mark.parametrize("units", ["cm", "in"])
-def test_real_file_unchanged_without_new_fields(units):
-    """The site cannot break between deploys: with the new keys stripped the
-    page is byte-identical to the file as shipped, and every powder score
-    keeps its 7:1 amount."""
+def test_real_file_without_new_fields_falls_back_to_7to1(units):
+    """The site cannot break when a file arrives without the new keys: the
+    page still renders, every powder score falls back to its 7:1 amount, and
+    nothing else moves.
+
+    The live file has carried the keys since the fetcher shipped them, so the
+    two pages may differ (a Kuchera estimate decides which days qualify). What
+    must hold: a day changes only if the file states a Kuchera estimate or a
+    post-snowfall gust for it, shown amounts are the same 7:1 figure either
+    way, and the fallen-snow groups, which read none of the keys, are equal."""
     real = usable_resorts(real_data())
     stripped = usable_resorts(_strip_new(real_data()))
-    assert P.page(real, units, None, now=NOW) == P.page(stripped, units, None, now=NOW)
-    for r in stripped:
+    t = visible(P.page(stripped, units, None, now=NOW))
+    assert t.startswith("Powder") and not LEAK.search(t)
+    assert not LEAK.search(visible(P.page(real, units, None, now=NOW)))
+
+    for a, b in zip(real, stripped):
+        assert a["id"] == b["id"]
         for i in P.FORECAST_DAYS:
-            s = D.powder_score(r, D.day_by_index(r, i))
-            if s:
-                assert s["kuchera_cm"] is None and s["amount_cm"] == s["snow_cm"]
+            da, db = D.day_by_index(a, i), D.day_by_index(b, i)
+            sa, sb = D.powder_score(a, da), D.powder_score(b, db)
+            assert (sa is None) == (sb is None), (a["id"], i)   # the keys never make or unmake a claim
+            if sb:
+                assert sb["kuchera_cm"] is None and sb["amount_cm"] == sb["snow_cm"]
+                assert sb["snow_cm"] == sa["snow_cm"] and sb["band"] == sa["band"]
+            va, vb = _verdict_key(a, i), _verdict_key(b, i)
+            if va[0] is not None and vb[0] is not None:
+                assert va == vb, (a["id"], i)                   # same day, same shown number
+            band = D.powder_band_key(a)
+            touched = band is not None and da is not None and (
+                D.kuchera_cm(da, band) is not None or D.post_gust_kmh(da, band) is not None)
+            if not touched:
+                assert sa == sb and va == vb, (a["id"], i)
+
+    def fallen(rows):
+        return [(x["resort"]["id"], x["group"], x["kind"], x["cm"], x["depth_cm"]) for x in rows]
+
+    m1, r1, _f1 = P.groups(real, NOW)
+    m2, r2, _f2 = P.groups(stripped, NOW)
+    assert fallen(m1) == fallen(m2) and fallen(r1) == fallen(r2)
 
 
 def test_real_resort_with_kuchera_injected_renders():

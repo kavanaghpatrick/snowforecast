@@ -86,7 +86,7 @@ def _driver(func, names, rules, **env):
 def test_canada_follows_the_usa_with_province_as_region(f):
     R = f.build_resorts()
     areas = f.resorts_canada.CANADA_SKI_AREAS
-    assert len(R) == 97 + len(areas) == 308            # 86 + 11 Lake Tahoe + 211 Canadian
+    assert len(R) == 98 + len(areas) == 309            # 86 + 11 Lake Tahoe + 211 Canadian + Ridder
     countries = [r["country"] for r in R]
     assert countries[:33] == ["USA"] * 33
     assert countries[33:33 + len(areas)] == [CA] * len(areas)
@@ -147,7 +147,7 @@ def test_sources_summary_names_canada(f, rec, resorts_by_name):
     out = [_assemble(f, rec, resorts_by_name, "Asessippi")]
     assert f.sources_block(out)["base_depth"]["Canada"] == "none this run"
     assert list(f.sources_block(out)["base_depth"]) == ["USA", "Canada", "Austria", "Switzerland",
-                                                        "Japan", "France", "Spain"]
+                                                        "Japan", "France", "Spain", "Kazakhstan"]
     out[0]["depth"]["provider"] = "OnTheSnow"
     assert f.sources_block(out)["base_depth"]["Canada"] == "OnTheSnow resort reports (1 of 1)"
 
@@ -176,6 +176,7 @@ def test_small_hill_rule(f, v):
 
 TAHOE_ADDED = ["Northstar", "Sugar Bowl", "Mt. Rose", "Sierra-at-Tahoe", "Diamond Peak", "Homewood", "Boreal",
                "Soda Springs", "Tahoe Donner", "Donner Ski Ranch", "Granlibakken"]
+ADDED_SINCE = TAHOE_ADDED + ["Ridder"]                    # in roster order: Kazakhstan comes last
 
 
 def test_the_86_earlier_resorts_ask_open_meteo_for_the_same_points():
@@ -203,7 +204,7 @@ print(json.dumps(urls))
 """)
     now = json.loads(p.stdout.strip().splitlines()[-1])
     added = [n for n in now if n not in before]
-    assert added == TAHOE_ADDED                           # added later, so not in the recording
+    assert added == ADDED_SINCE                           # added later, so not in the recording
     now = {n: u for n, u in now.items() if n in before}
     assert len(before) == 86 and list(now) == list(before)
 
@@ -425,6 +426,7 @@ def test_model_groups(f, v, resorts_by_name):
     groups = {c: {f.model_group(r) for r in resorts_by_name.values() if r["country"] == c}
               for c in v.COUNTRIES}
     assert groups == {"USA": {"other"}, "Japan": {"other"}, "France": {"other"}, "Spain": {"other"},
+                      "Kazakhstan": {"other"},
                       "Austria": {"alpine"}, "Switzerland": {"alpine"}, "Canada": {"canada"}}
     assert f.models_for(resorts_by_name["Tremblant"]) == ["best_match", "ecmwf_ifs025", "gem_seamless"]
 
@@ -621,7 +623,7 @@ def _fetch_step_script(yml):
 
 def test_free_tier_schedule_fits_the_daily_quota(f):
     """Open-Meteo counts every point of a request (research: weight = variables / 10 x days / 14,
-    at least 1 a point). One run of the 308-resort roster is 1,724.1 weighted calls since the
+    at least 1 a point). One run of the 309-resort roster is 1,731.7 weighted calls since the
     requests were trimmed, so four runs a day fit the free 10,000 with room for a fifth start.
     The workflow is triggered every two hours and the fetcher's own gap check (FETCH_MIN_AGE_H,
     5.5 hours) lets at most five of those starts fall in one UTC day."""
@@ -629,7 +631,7 @@ def test_free_tier_schedule_fits_the_daily_quota(f):
     points = sum(len(f._om_points(r)) for r in R)
     tops = sum(len(f._om_top_point(r)) for r in R)
     three = sum(not r["single_point"] for r in R)
-    assert (len(R), points, tops, three) == (308, 602, 308, 147)
+    assert (len(R), points, tops, three) == (309, 605, 309, 148)
 
     def weight(variables, days):
         return max(1.0, variables / 10 * max(1.0, days / 14))
@@ -639,7 +641,7 @@ def test_free_tier_schedule_fits_the_daily_quota(f):
     assert (core, top, daily, round(hill, 3)) == (1.0, 1.6, 1.0, 1.157)
     per_run = (three * (2 * core + top + 3 * daily) + (len(R) - three) * (top + hill)
                + tops * weight(3, 7) + 2)
-    assert round(per_run, 1) == 1724.1
+    assert round(per_run, 1) == 1731.7
     assert per_run == pytest.approx(f.planned_run_cost(R))   # the fetcher's own plan, same sum
     assert 2 * per_run < 5000                               # the free hourly limit: a run and its retry
     yml = (REPO / ".github" / "workflows" / "refresh_v2.yml").read_text()

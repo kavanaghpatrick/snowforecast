@@ -1,6 +1,8 @@
 name: CI
 
-# Lints and tests the live product: the V2 dashboard and fetcher.
+# Lints the live product: the V2 dashboard and fetcher.
+# The test suites run on the owner's machine, not here (owner directive, 12 Dec 2026):
+#   python3 -m pytest tests/dashboard_v2 -q && python3 -m pytest tests/fetcher_v2 -q
 
 on:
   push:
@@ -28,31 +30,3 @@ jobs:
 
       - name: Run linter
         run: ruff check dashboard_v2/ scripts/fetch_data_v2.py scripts/validate_forecasts_v2.py tests/dashboard_v2 tests/fetcher_v2
-
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        # 3.11 is local dev; 3.13 is what Streamlit Cloud runs the app on.
-        python-version: ['3.11', '3.13']
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt pytest cryptography
-
-      # Two invocations: the suites carry same-named conftest modules and
-      # cannot be collected together in one pytest run.
-      - name: Dashboard suite
-        run: python -m pytest tests/dashboard_v2 -q
-
-      - name: Fetcher suite
-        run: python -m pytest tests/fetcher_v2 -q

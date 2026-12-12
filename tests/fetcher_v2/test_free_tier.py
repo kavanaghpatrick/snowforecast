@@ -98,8 +98,8 @@ def test_om_weight_formula(f):
 
 def test_planned_cost_of_the_full_roster(f):
     R = f.build_resorts()
-    assert len(R) == 308
-    assert round(f.planned_run_cost(R), 1) == 1724.1         # it was 3,348.5 before the trim
+    assert len(R) == 309
+    assert round(f.planned_run_cost(R), 1) == 1731.7         # it was 3,348.5 before the trim
     one = [r for r in R if r["name"] == "Alta"]              # a three-point resort
     assert round(f.planned_run_cost(one), 3) == round(2 + 3 * 1.0 + 2 * 1.0 + 1.6 + 1, 3) == 9.6
     hill = [r for r in R if r["name"] == "Asessippi"]        # a small hill: one point
@@ -169,7 +169,7 @@ def test_start_check_refuses_a_run_the_allowance_cannot_cover(f, tmp_path):
     assert p.returncode == f.EXIT_NOT_STARTED == 4, p.stderr[-2000:]
     assert [(e["host"], "models=" in e["query"]) for e in log] == [("open-meteo.replay.invalid", True)]
     assert not out.exists() and list(tmp_path.glob("out*")) == []
-    assert "Not started: Open-Meteo reports 104.356 weighted calls left, this run needs 1810.3" in p.stderr
+    assert "Not started: Open-Meteo reports 104.356 weighted calls left, this run needs 1818.3" in p.stderr
     assert "file NOT written" not in p.stderr                 # it never got as far as validating
 
 
@@ -202,7 +202,7 @@ def test_minute_window_answer_does_not_stop_a_run(f, tmp_path):
     assert p.returncode == f.EXIT_OM_QUOTA
     rec = _run_record(p.stderr)
     assert rec["remaining_at_start"] == left and rec["remaining_window_s_at_start"] == 60.0
-    assert rec["planned_weighted_calls"] == 1724.1
+    assert rec["planned_weighted_calls"] == 1731.7
 
 
 def test_no_header_means_carry_on_as_before(f, tmp_path):
@@ -302,10 +302,10 @@ def test_worst_minute_of_a_full_run_stays_under_600(f):
     for _, cost in reqs:
         sent.append((t, cost))
         t += max(f.OM_PAUSE_S, cost / f.OM_PACE_PER_S)
-    assert t == pytest.approx(193.9, abs=0.05)                # the pacing alone: 3.2 minutes
+    assert t == pytest.approx(194.7, abs=0.05)                # the pacing alone: 3.2 minutes
     worst = max(max(sum(c for u, c in sent if t0 <= u < t0 + 60), sum(c for u, c in sent if t0 - 60 < u <= t0))
                 for t0, _ in sent)
-    assert worst == pytest.approx(597.3, abs=0.05) and worst < 600
+    assert worst == pytest.approx(584.0, abs=0.05) and worst < 600
 
 
 def _local(f, s, url):
@@ -566,7 +566,7 @@ def test_fetch_step_does_not_retry_a_used_up_quota_with_the_real_fetcher(f, tmp_
     assert "::error::Open-Meteo's request limit is used up; not retrying" in p.stdout
     assert "retrying once" not in p.stdout and marked == ""
     assert len([e for e in log if "open-meteo" in e["host"]]) == 1
-    assert p.stderr.count("Resorts: 308") == 1
+    assert p.stderr.count("Resorts: 309") == 1
 
 
 RUNS_FIXTURE = REPO / "tests" / "fetcher_v2" / "fixtures" / "gh_refresh_runs.json"
@@ -684,7 +684,7 @@ def test_four_runs_a_day_fit_the_free_allowance(f):
     planned = f.planned_run_cost(f.build_resorts())
     starts = math.ceil(24 / float(gap[0]))
     assert starts == 5 and starts * planned < 10_000
-    assert 4 * planned == pytest.approx(6896.4, abs=0.1)     # a normal day
+    assert 4 * planned == pytest.approx(6926.8, abs=0.1)     # a normal day
     assert (starts + 1) * planned > 10_000                    # a sixth start would not fit
 
 

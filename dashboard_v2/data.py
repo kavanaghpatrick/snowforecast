@@ -27,7 +27,7 @@ LOCAL_DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "forecasts_v
 SCOPES = ("nearby", "country", "all")
 SORTS = ("next3", "week", "best", "depth", "name")
 UNITS = ("cm", "in")
-COUNTRY_ORDER = ("USA", "Canada", "Austria", "Switzerland", "France", "Spain", "Japan")
+COUNTRY_ORDER = ("USA", "Canada", "Austria", "Switzerland", "France", "Spain", "Japan", "Kazakhstan")
 # Countries with too many resorts for one comparison table (Canada has 211):
 # their "country" scope and their picker grouping go by region, which for
 # Canada is the province.

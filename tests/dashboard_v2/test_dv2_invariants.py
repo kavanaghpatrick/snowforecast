@@ -147,7 +147,9 @@ def test_watch_words_need_wet_weather(by_id, rid):
     """'rain' only when rain falls (rain_risk and >= 1 mm) at the flag band;
     'wet snow' only on a mixed-phase day with snow or rain falling."""
     r = by_id[rid]
-    band = "mid" if r.get("mid_elevation_m") is not None else "summit"
+    # The band the page itself reads (render.watch_day): mid, else summit, and
+    # "base" for a single-point small hill, whose mid and summit hold no forecast.
+    band = D.watch_band(r)
     for i in range(7):
         d = D.day_by_index(r, i)
         if d is None:
@@ -406,7 +408,13 @@ def test_ski_imperative_only_on_established_base(by_id, rid, fresh):
 def test_base_gate_snapshots(fresh):
     """Recorded real records: a thin measured base (Niseko 5 cm), no depth at
     all (Astun), a deep resort-reported base (Alta) and a 22 cm measured base
-    (Solden). Only the last two may say "Ski"; all four keep their best day."""
+    (Solden). Only the last two may say "Ski"; all four keep their best day.
+
+    The page reads the wall clock for day words (render.resort_today), and the
+    snapshot was recorded on 27 Nov 2026, so its best days are in the past.
+    A past day is shown with its date ("~7 cm on Mon Nov 30", render.rel_word),
+    which is the form checked here against the record's own date. The bare
+    weekday form (BEST_CELL) stays accepted for a freshly re-recorded snapshot."""
     rs = _by_id(usable_resorts(load_fixture("snapshot_base_gate.json")))
     for rid, go in (("niseko-united", False), ("astun", False), ("alta", True), ("solden", True)):
         r = rs[rid]
@@ -418,7 +426,12 @@ def test_base_gate_snapshots(fresh):
             if not go:
                 assert "snow" in v.lower()
             cell = inline_text(R.best_cell(r, units))
-            assert BEST_CELL.match(cell) and not cell.startswith((R.DASH, "No ski day")), cell
+            assert not cell.startswith((R.DASH, "No ski day")), cell
+            best = D.local_date(D.g(D.day_by_index(r, D.best_ski_index(r)), "date"))
+            dated = re.fullmatch(r"~?[\d,]+(?: cm|″) on (.+)", cell)
+            assert BEST_CELL.match(cell) or (dated and dated.group(1) == R.short_day(best)), (rid, cell)
+            m = re.match(r"~?([\d,]+)", cell)
+            assert int(m.group(1).replace(",", "")) == D.best_display_value(r, units), (rid, units, cell)
 
 
 def test_measured_refutation_snapshot(fresh):

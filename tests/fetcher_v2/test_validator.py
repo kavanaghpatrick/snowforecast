@@ -30,7 +30,7 @@ def test_validator_has_no_resort_count_of_its_own(f, v, smoke):
     fetcher passes its own roster size, and without one the file's run.resort_count is checked."""
     assert not hasattr(v, "EXPECTED_RESORTS")
     n = len(f.build_resorts())
-    assert n == 97 + len(f.resorts_canada.CANADA_SKI_AREAS)
+    assert n == 98 + len(f.resorts_canada.CANADA_SKI_AREAS)
     assert v.validate(smoke) == []                                   # 7 resorts, resort_count 7
     assert v.validate(smoke, expected_count=n) == [f"resort count 7 != {n}"]
     smoke["run"]["resort_count"] = None

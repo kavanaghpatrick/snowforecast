@@ -70,7 +70,7 @@ OM_OVER_PLAN = 1.10   # health: Open-Meteo's charge may pass the fetcher's plan 
 MEASURED_KINDS = {"depth_change", "resort_reported_new_snow", "measured_new_snow",
                   "station_modelled_new_snow"}
 MEASURED_KEYS = ["kind", "provider", "label", "h24_cm", "h48_cm", "h72_cm", "observed_utc"]
-COUNTRIES = {"USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain"}
+COUNTRIES = {"USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain", "Kazakhstan"}
 # Models a resort's comparison may name (the fetcher's MODEL_GROUPS).
 MODEL_NAMES = {"best_match", "ecmwf_ifs025", "icon_d2", "gem_seamless"}
 # Below this much vertical a resort has one forecast point (the fetcher's constant).
