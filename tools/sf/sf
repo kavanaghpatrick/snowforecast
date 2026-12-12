@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs the sf tool. Builds it when the binary is missing. When the source is newer than the
+# binary it says so and runs the binary it has, so a busy job queue never blocks a question.
+#   tools/sf/sf --rebuild     build now (waits for a free slot in the job queue)
+here="$(cd "$(dirname "$0")" && pwd)"
+bin="$here/target/release/sf"
+build() {
+  (cd "$here" && heavy --fast -- cargo build --release >"$here/target-build.log" 2>&1) || {
+    echo "sf: build failed, see $here/target-build.log" >&2; exit 1; }
+}
+if [ "$1" = "--rebuild" ]; then build; echo "sf: rebuilt"; exit 0; fi
+if [ ! -x "$bin" ]; then
+  echo "sf: first build (waits for a free slot in the job queue)..." >&2; build
+elif [ "$here/src/main.rs" -nt "$bin" ] || [ "$here/Cargo.toml" -nt "$bin" ]; then
+  echo "sf: source is newer than the binary; using the old one. Run tools/sf/sf --rebuild." >&2
+fi
+exec "$bin" "$@"

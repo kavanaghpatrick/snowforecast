@@ -1,6 +1,6 @@
 # Snowforecast
 
-Snow forecasts and snow depths for 308 ski resorts in the USA, Canada, the Alps, the Pyrenees and Japan.
+Snow forecasts and snow depths for 309 ski areas in the USA, Canada, the Alps, the Pyrenees, Japan and Kazakhstan.
 
 [![CI](https://github.com/kavanaghpatrick/snowforecast/actions/workflows/ci.yml/badge.svg)](https://github.com/kavanaghpatrick/snowforecast/actions/workflows/ci.yml)
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://snowforecast.streamlit.app)

@@ -14,7 +14,7 @@ Sources:
   when AEMET_API_KEY is set, Quebec's climate network (RSCQ) and the BC River
   Forecast Centre snow stations. See docs/depth_coverage_plan.md.
 - Resort reports: OnTheSnow (RSC payload), tenki.jp (strict pattern only).
-- Resorts: USA, Canada (scripts/resorts_canada.py), Austria, Switzerland, Japan, France, Spain.
+- Resorts: USA, Canada (scripts/resorts_canada.py), Austria, Switzerland, Japan, France, Spain, Kazakhstan.
 
 Hard rule: no value is ever estimated or filled. A missing input yields null.
 
@@ -444,6 +444,8 @@ DEPTH_COVERAGE_NOTES = {
               "AEMET OpenData needs an API key and is used only when one is configured",
     "Sierra Nevada": "No keyless live snow-depth source found; AEMET OpenData needs an API key and is used "
                      "only when one is configured",
+    "Ridder": "Cat skiing and ski touring, no lifts and no resort snow report; no snow-depth source is "
+              "configured for Kazakhstan",
     "Masella": "The nearest suitable snow stations (Puigmal and Meteocat Malniu) are 16.3 km away, "
                "over the 15 km limit, so there is no measured depth",
     "Port Ainé": "The nearest suitable snow station (Meteocat Salòria) is 16.7 km away, and Sort is about "
@@ -514,6 +516,12 @@ SPAIN_SKI_AREAS = [
     ("Espot Esquí", 42.564, 1.094, "Pyrenees", 1510),
     # Sierra Nevada (Andalusia)
     ("Sierra Nevada", 37.095, -3.400, "Sierra Nevada", 2100),
+]
+
+# Kazakhstan. Ridder is cat skiing and ski touring, with no lifts: the point is the
+# Prokhodnoy Belok ridge (OpenStreetMap: Проходной белок), about 16 km south of the town.
+KAZAKHSTAN_SKI_AREAS = [
+    ("Ridder", 50.2072, 83.5424, "West Altai", 1200),
 ]
 
 # =============================================================================
@@ -707,6 +715,9 @@ RESORT_ELEVATIONS = {
     "Espot Esquí": (1510, 2110, "summit unverified: carried over from elevation_bands.RESORT_VERTICAL_M; best source found (pirineu365.cat, low confidence) gives 2,500 m"),
     # https://www.skiresort.com/en/ski-resort/sierra-nevada-pradollano/
     "Sierra Nevada": (2100, 3300, "skiresort.com (base 2,100 m, lift-served top 3,300 m)"),
+    # https://www.primalscapes.com/ski/catskiing-kazakhstan-altai/ridder-snow-climate/
+    "Ridder": (1200, 1860, "primalscapes.com (cat skiing and touring on Prokhodnoy Belok, no lifts: "
+                           "lowest skiing 1,200 m, top of the terrain 1,860 m)"),
 }
 
 # =============================================================================
@@ -1303,7 +1314,7 @@ def build_resorts():
         r["station_cfg"] = [("SLF", sid, label, stype) for sid, label, stype in stations]
         out.append(r)
     for country, areas in (("Japan", JAPAN_SKI_AREAS), ("France", FRANCE_SKI_AREAS),
-                           ("Spain", SPAIN_SKI_AREAS)):
+                           ("Spain", SPAIN_SKI_AREAS), ("Kazakhstan", KAZAKHSTAN_SKI_AREAS)):
         for name, lat, lon, region, _elev in areas:
             r = base(name, lat, lon, region, country)
             cfg = [("JMA", sid, label, None) for sid, label in JMA_STATIONS.get(name, [])]
@@ -4129,7 +4140,7 @@ def sources_block(resorts_out):
              "AEMET": "AEMET stations", "RSCQ": "Quebec climate network stations",
              "BCRFC": "BC snow stations"}
     base_depth = {}
-    for c in ("USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain"):
+    for c in ("USA", "Canada", "Austria", "Switzerland", "Japan", "France", "Spain", "Kazakhstan"):
         n = totals.get(c, 0)
         parts = [f"{names[p]} ({k} of {n})" for p, k in sorted(counts.get(c, {}).items(), key=lambda x: -x[1])]
         base_depth[c] = ", ".join(parts) if parts else "none this run"
